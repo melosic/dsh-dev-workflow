@@ -2,6 +2,8 @@ import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { Config } from './config.js'
+import type { CwdResolver } from './cwd.js'
+import { resolveCwd } from './cwd.js'
 import type { GitRunner } from './git.js'
 import { matchesPattern } from './guard/file-guard.js'
 import { redactSecrets } from './guard/secret-guard.js'
@@ -75,6 +77,13 @@ export interface AuditOptions {
    * then says nothing rather than guessing.
    */
   readonly git?: (cwd: string) => GitRunner | undefined
+  /**
+   * Where the session is running now, when the profile can say.
+   *
+   * The recorded `cwd` decides where a relative `audit.path` lands, so it has to
+   * be the directory the call was made from, not the one the session began in.
+   */
+  readonly cwd?: CwdResolver
 }
 
 /**
@@ -159,9 +168,10 @@ export function auditRecord(
   exec: ToolExecution,
   config: Config,
   decision?: string,
+  cwd?: string,
 ): AuditRecord {
   const agent = exec.agent
-  const cwd = agent?.session.header.cwd
+  const resolved = cwd ?? agent?.session.header.cwd
   const cleaned = basenameSensitive(
     redactSecrets(exec.arguments, {
       genericHighEntropy: config.secretGuard.genericHighEntropy.get(),
@@ -176,7 +186,7 @@ export function auditRecord(
     reason: hit.reason,
     action: hit.action,
     ...(decision === undefined ? {} : { decision }),
-    ...(cwd === undefined ? {} : { cwd }),
+    ...(resolved === undefined ? {} : { cwd: resolved }),
     arguments: cleaned,
   }
 }
@@ -233,7 +243,13 @@ export function createAudit(options: AuditOptions): AuditSink {
     try {
       const config = options.config()
       if (!config.audit.enabled.get()) return
-      const record = auditRecord(hit, exec, config, decision)
+      const record = auditRecord(
+        hit,
+        exec,
+        config,
+        decision,
+        exec.agent === undefined ? undefined : resolveCwd(options.cwd, exec.agent.session),
+      )
       const path =
         record.cwd === undefined
           ? config.audit.path.get()

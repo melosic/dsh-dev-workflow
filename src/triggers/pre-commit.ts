@@ -1,6 +1,8 @@
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { ApprovalSeam } from '../approval-policy.js'
 import type { Config } from '../config.js'
+import type { CwdResolver } from '../cwd.js'
+import { resolveCwd } from '../cwd.js'
 import type { Translate } from '../i18n.js'
 import type { GitRunner } from '../git.js'
 import type { WorkflowState } from '../state.js'
@@ -49,6 +51,8 @@ export interface PreCommitTriggerOptions {
   readonly warn: (message: string) => void
   /** The approval seam: the policy a finding resolves under, and the ask. */
   readonly approval?: () => ApprovalSeam | undefined
+  /** Where the session is running now; absent, the session header answers. */
+  readonly cwd?: CwdResolver
 }
 
 /**
@@ -84,9 +88,9 @@ export function createPreCommitTrigger(
 
     const t = options.t()
     const config = options.config()
-    // A session without a working directory runs where the process does; the
-    // doc check resolves the same way.
-    const cwd = agent.session.header.cwd ?? process.cwd()
+    // Where the session is running now: a `cd` after the session started moves
+    // this answer, and the header it used to be read from does not.
+    const cwd = resolveCwd(options.cwd, agent.session) ?? process.cwd()
     const sessionId = agent.session.id
     options.log(t('trigger.pre_commit.detected'))
 

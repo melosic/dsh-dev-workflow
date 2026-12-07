@@ -3,6 +3,7 @@ import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome, ApprovalSeam } from '../approval-policy.js'
 import { unaskable } from '../approval-policy.js'
 import type { Config } from '../config.js'
+import type { CwdResolver } from '../cwd.js'
 import type { GitRunner } from '../git.js'
 import { createTranslator } from '../i18n.js'
 import type { Translate } from '../i18n.js'
@@ -52,6 +53,13 @@ export interface TriggerOptions {
    * more. A profile with no subprocess provider yields no runner at all.
    */
   readonly git?: (cwd: string) => GitRunner
+  /**
+   * Where the session is running now, when the profile can say.
+   *
+   * Absent on a profile without a `workingDirectory` provider, and the header is
+   * then the answer — the same one this plugin used before the service existed.
+   */
+  readonly cwd?: CwdResolver
 }
 
 /**

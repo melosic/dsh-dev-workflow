@@ -1,5 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Config } from '../config.js'
+import type { CwdResolver } from '../cwd.js'
+import { resolveCwd } from '../cwd.js'
 import type { Translate } from '../i18n.js'
 import type { GitRunner } from '../git.js'
 import type { CheckResult } from './result.js'
@@ -315,6 +317,8 @@ export function createCheckDocSyncTool(options: {
   t: () => Translate
   config: () => Config
   git: (cwd: string) => GitRunner
+  /** Where the session is running now; absent, the session header answers. */
+  cwd?: CwdResolver
 }) {
   return defineTool({
     name: 'check_doc_sync',
@@ -361,7 +365,9 @@ export function createCheckDocSyncTool(options: {
     },
     execute: async (args, exec) => {
       const t = options.t()
-      const cwd = exec.agent?.session.header.cwd ?? process.cwd()
+      const cwd =
+        (exec.agent === undefined ? undefined : resolveCwd(options.cwd, exec.agent.session)) ??
+        process.cwd()
 
       let files = args.files
       if (files === undefined) {

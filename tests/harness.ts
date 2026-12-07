@@ -81,6 +81,18 @@ export interface Harness {
   readonly presentations: RecordedPresentation[]
   /** The approval seam offered to the plugin, and the questions put to it. */
   readonly approval: HarnessApproval
+  /** The working-directory service offered to the plugin, and how to move it. */
+  readonly workingDirectory: HarnessWorkingDirectory
+}
+
+/** A working directory that can move the way one does mid-session. */
+export interface HarnessWorkingDirectory {
+  /** The service the plugin reads through its context. */
+  readonly service: { get: (session: { header: { cwd?: string } }) => string }
+  /** Every session whose directory was asked for, in order. */
+  readonly asked: { readonly header: { readonly cwd?: string } }[]
+  /** Where the session is now; `undefined` falls back to the session header. */
+  moved(directory: string | undefined): void
 }
 
 /** A queue-driven approval seam, so a spec states what the user would answer. */
@@ -121,6 +133,32 @@ export function makeApproval(policy?: string): HarnessApproval {
 }
 
 /**
+ * Build a working-directory service that starts at the session header.
+ *
+ * `get` is synchronous and does no I/O, which is what the host's own service
+ * does: the directory is a projection of the session, not a filesystem read.
+ * @returns the seam, the sessions asked about, and a way to move the directory.
+ */
+export function makeWorkingDirectory(): HarnessWorkingDirectory {
+  const asked: { readonly header: { readonly cwd?: string } }[] = []
+  let current: string | undefined
+  return {
+    asked,
+    moved: (directory: string | undefined) => {
+      current = directory
+    },
+    service: {
+      get: (session: { header: { cwd?: string } }) => {
+        asked.push(session)
+        const found = current ?? session.header.cwd
+        if (found === undefined) throw new Error('no working directory')
+        return found
+      },
+    },
+  }
+}
+
+/**
  * Build a context that records registrations instead of serving them.
  * @param options - `commands: false` and `settings: false` model a profile
  * without that optional service.
@@ -134,9 +172,18 @@ export function createHarness(
     approval?: boolean
     /** The policy the offered seam reports, when a spec needs the `never` case. */
     policy?: string
+    /**
+     * Offers a `workingDirectory` service whose answer can be changed mid-spec.
+     *
+     * This is how a `cd` after the session started is modelled: the header keeps
+     * the directory the session began in and never moves, which is exactly what
+     * the service exists to complement.
+     */
+    workingDirectory?: boolean
   } = {},
 ): Harness {
   const approval = makeApproval(options.policy)
+  const workingDirectory = makeWorkingDirectory()
   const tools: RegisteredTool[] = []
   const providers: (() => unknown)[] = []
   const listeners: RegisteredListener[] = []
@@ -195,6 +242,9 @@ export function createHarness(
     get: (name: string) => {
       if (name === 'commands' && options.commands === true) return registry
       if (name === 'approval' && options.approval === true) return approval.service
+      if (name === 'workingDirectory' && options.workingDirectory === true) {
+        return workingDirectory.service
+      }
       return undefined
     },
     on: (name: string, listener: RegisteredListener['listener'], listenerOptions: unknown) => {
@@ -238,6 +288,7 @@ export function createHarness(
     volatile,
     presentations,
     approval,
+    workingDirectory,
   }
 }
 

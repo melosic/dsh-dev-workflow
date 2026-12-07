@@ -40,6 +40,7 @@
 - 审计日志路径没被 `.gitignore` 忽略时，写完第一行后按 warning 说一次（走 `git check-ignore`），免得拒绝清单随下一次提交出门。
 - 写 issue 的动作（`gh issue create`、`comment`、`close` 等）以前没有守卫：现归入 outward-guard，新增 `outwardGuard.issue`，读操作不算。
 - 审批策略为 `never` 时，内层守卫的拒绝不再吞掉本层的发现：触发器把自己的清单追加进那段理由，决定仍是上游的。
+- 会话中途 `cd` 后，检查仍在会话启动的目录里跑 git：触发器、`check_doc_sync`、`/dev-workflow` 与审计日志改读 `workingDirectory` 服务，读不到才回落到会话头。
 
 ### Changed
 
