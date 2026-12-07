@@ -23,8 +23,8 @@ Cordis 与 Schemastery 是上游项目、被该 monorepo vendor 进来的（各�
 | `@deepseek-ai/schemastery` | `vendor/schemastery` | Shigma \<shigma10826@gmail.com\> | MIT | `src/config.ts` 的配置面声明与默认值校验 |
 
 五个包都以 `peerDependencies` 声明（`@deepseek-ai/cordis` 用 `^4.0.4`，DSH 域内三个包写同一份精确版本清单
-`0.2.0-rc.2 || 0.2.1-rc.2`——没实测过的版本一律读作不支持，不写成范围）。`devDependencies` 里另把 DSH 域内三个包
-钉在实测基线 `0.2.1-rc.2`，让 CI 跑在一个确定版本上——支持名单与开发基线是两个问题，
+`0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.2-rc.5`——没实测过的版本一律读作不支持，不写成范围）。`devDependencies` 里另把 DSH 域内
+各包钉在实测基线 `0.2.2-rc.5`，让 CI 跑在一个确定版本上——支持名单与开发基线是两个问题，
 理由与取舍见 [docs/PUBLISHING.md](docs/PUBLISHING.md)。
 
 ## 作为实现范式被研读的官方包
