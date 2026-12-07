@@ -211,7 +211,7 @@ if (!Object.hasOwn(fields, 'peerDependencies')) return {}
    `satisfies(runtimeVersion, range)`，展开就是
    `range.trim() !== '' && semver.satisfies(runtimeVersion, range, { includePrerelease: true })`，
    而 `0.x` 的次版本位可以携带破坏性变更，
-   `^0.2.0` 的语义在这里会误导人。官方包对 DSH 域内 peer 一律写精确版本（`0.2.0-rc.2`）。
+   `^0.2.0` 的语义在这里会误导人。官方包对 DSH 域内 peer 一律写精确版本（`0.2.2-rc.5`）。
    另外 `engines.dsh` 写成非字符串会直接**抛错**，不是判为不兼容。
 5. **`includePrerelease: true` 是 DSH 的宽容，不是你的范围写对了。** 同一个范围拿严格
    semver 去判会是另一个答案：
@@ -230,17 +230,17 @@ if (!Object.hasOwn(fields, 'peerDependencies')) return {}
 6. **写实测过的精确版本，不写范围（本项目的当前选择）。** 本项目采用的写法是：
 
    ```json
-   "engines": { "dsh": "0.2.0-rc.2 || 0.2.1-rc.2" },
+   "engines": { "dsh": "0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.2-rc.5" },
    "peerDependencies": {
-     "@deepseek-ai/dsh":       "0.2.0-rc.2 || 0.2.1-rc.2",
-     "@deepseek-ai/dsh-skill": "0.2.0-rc.2 || 0.2.1-rc.2",
-     "@deepseek-ai/dsh-tools": "0.2.0-rc.2 || 0.2.1-rc.2"
+     "@deepseek-ai/dsh":       "0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.2-rc.5",
+     "@deepseek-ai/dsh-skill": "0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.2-rc.5",
+     "@deepseek-ai/dsh-tools": "0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.2-rc.5"
    }
    ```
 
    `||` 连接的是几个**精确版本**，不是一个区间的两端。semver 允许这种写法，DSH 的
    `satisfies()` 照常解析，所以它只是把「兼容」从一段猜出来的曲线收成一张点名单：
-   `0.2.0-rc.2` 与 `0.2.1-rc.2` 是本插件真正被加载过的两个版本，其余一个都不算。
+   `0.2.0-rc.2`、`0.2.1-rc.2` 与 `0.2.2-rc.5` 是本插件真正被加载过的三个版本，其余一个都不算。
 
    **范围的问题在于它替你宣称了没测过的东西。** `>=0.2.0-rc.2` 对 `0.3.0` 及其后的每个
    版本都为真；即使补上上界写成 `>=0.2.0-rc.2 <0.3.0-0`，中间仍有 `0.2.1-alpha.5`、
@@ -252,8 +252,8 @@ if (!Object.hasOwn(fields, 'peerDependencies')) return {}
    装不上。这是有意的——「没测过」就该读作「不支持」，修法是把新版本测了再发版，而不是
    把范围拉宽。`ci:checks` 第 9 项会把任何非精确版本的写法判为失败。
 
-   **名单与 CI 基线是两件事。** 名单说明「哪些运行时可以装」，`devDependencies` 里那三个
-   精确版本说明「CI 每次真正跑在哪」，目前是同一个 `0.2.1-rc.2`。两者会分开漂移：名单里
+   **名单与 CI 基线是两件事。** 名单说明「哪些运行时可以装」，`devDependencies` 里那几个
+   精确版本说明「CI 每次真正跑在哪」，目前是同一个 `0.2.2-rc.5`。两者会分开漂移：名单里
    保留 `0.2.0-rc.2` 是因为它曾是默认渠道版本、仍有人用；而 CI 只能跑一个版本，就选覆盖
    面最广的那个。若为了跑测试把名单收成一个当前基线，所有还在旧版本上的用户会**装不上或
    在启动时被禁用**（见第 8 条），用整个老版本人群去服务一次「名单更短」的美感是笔亏本
