@@ -23,6 +23,7 @@ import type { ApprovalService } from './guard/approval.js'
 import { createCommandGuard } from './guard/command-guard.js'
 import { createFileGuard } from './guard/file-guard.js'
 import { createSecretGuard } from './guard/secret-guard.js'
+import { createCwdResolver, resolveCwd } from './cwd.js'
 import { createAudit } from './audit.js'
 import { applies } from './scope.js'
 import type { Scope } from './scope.js'
@@ -180,7 +181,13 @@ export function createRuntime(ctx: Context, config: Config): Runtime {
   // The gate wraps the registration rather than living inside each listener:
   // a listener that is skipped has to behave exactly like one that found
   // nothing, and calling `next()` is precisely that.
-  const cwdOf = (exec: ToolExecution): string => exec.agent?.session.header.cwd ?? process.cwd()
+  //
+  // The directory is where the session is now, not where it started: a `cd`
+  // mid-session moves the answer, and the header never does.
+  const cwdResolver = createCwdResolver(ctx)
+  const cwdOf = (exec: ToolExecution): string =>
+    (exec.agent === undefined ? undefined : resolveCwd(cwdResolver, exec.agent.session)) ??
+    process.cwd()
 
   const scoped =
     (
@@ -216,6 +223,7 @@ export function createRuntime(ctx: Context, config: Config): Runtime {
           t: () => t,
           config: () => config,
           git: (cwd) => runtime.git(cwd),
+          cwd: cwdResolver,
         }),
       ),
       // A provider instance per registration would be wrong here: the registry
@@ -253,6 +261,7 @@ export function createRuntime(ctx: Context, config: Config): Runtime {
             runtimeOff: () => manualOff !== undefined,
             state,
             git: (cwd) => runtime.git(cwd),
+            cwd: cwdResolver,
           }),
         ),
         commandReleases,
@@ -276,6 +285,7 @@ export function createRuntime(ctx: Context, config: Config): Runtime {
             t: () => t,
             state,
             git: (cwd) => runtime.git(cwd),
+            cwd: cwdResolver,
             log: (message) => ctx.logger.debug(message),
             warn: (message) => ctx.logger.warn(message),
             approval: () => ctx.get('approval') as ApprovalSeam | undefined,
@@ -287,6 +297,7 @@ export function createRuntime(ctx: Context, config: Config): Runtime {
             t: () => t,
             state,
             git: (cwd) => runtime.git(cwd),
+            cwd: cwdResolver,
             log: (message) => ctx.logger.debug(message),
             warn: (message) => ctx.logger.warn(message),
             approval: () => ctx.get('approval') as ApprovalSeam | undefined,
@@ -297,6 +308,7 @@ export function createRuntime(ctx: Context, config: Config): Runtime {
             config: () => config,
             t: () => t,
             state,
+            cwd: cwdResolver,
             log: (message) => ctx.logger.debug(message),
             warn: (message) => ctx.logger.warn(message),
             approval: () => ctx.get('approval') as ApprovalSeam | undefined,
@@ -314,6 +326,7 @@ export function createRuntime(ctx: Context, config: Config): Runtime {
       // said once at warning level: the path is what has to change.
       notIgnored: (path) => ctx.logger.warn(t('audit.not_ignored', { path })),
       git: gitRunner,
+      cwd: cwdResolver,
     })
 
     // The guard is a separate listener on the same gate rather than part of the

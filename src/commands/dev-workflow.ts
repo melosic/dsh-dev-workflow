@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Config } from '../config.js'
+import type { CwdResolver } from '../cwd.js'
+import { resolveCwd } from '../cwd.js'
 import type { Locale, Translate } from '../i18n.js'
 import type { GitRunner } from '../git.js'
 import type { WorkflowState } from '../state.js'
@@ -73,6 +75,8 @@ export interface DevWorkflowCommandOptions {
   readonly state: WorkflowState
   /** A git runner bound to one working directory. */
   readonly git: (cwd: string) => GitRunner
+  /** Where the session is running now; absent, the session header answers. */
+  readonly cwd?: CwdResolver
 }
 
 /** The subcommands this command accepts. */
@@ -249,7 +253,10 @@ async function runCheck(
   invocation: CommandInvocation,
 ): Promise<CommandResult> {
   const t = options.t
-  const cwd = invocation.agent?.session.header.cwd ?? process.cwd()
+  const cwd =
+    (invocation.agent === undefined
+      ? undefined
+      : resolveCwd(options.cwd, invocation.agent.session)) ?? process.cwd()
   const message = messageArgument(invocation.rawInput)
   const listed = await listChangedFiles(options.git(cwd), invocation.signal)
   if (!listed.ok) {
@@ -320,7 +327,10 @@ export function createDevWorkflowCommand(
       const t = options.t
       const input = invocation.rawInput.trim()
       const requested = input.split(/\s+/)[0] ?? ''
-      const cwd = invocation.agent?.session.header.cwd ?? process.cwd()
+      const cwd =
+        (invocation.agent === undefined
+          ? undefined
+          : resolveCwd(options.cwd, invocation.agent.session)) ?? process.cwd()
       if (requested.length === 0) {
         return { kind: 'success', text: statusLines(options, cwd).join('\n') }
       }

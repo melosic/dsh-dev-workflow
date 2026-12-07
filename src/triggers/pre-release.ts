@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { Config } from '../config.js'
+import { resolveCwd } from '../cwd.js'
 import type { Translate } from '../i18n.js'
 import type { CheckResult } from '../tools/result.js'
 import { CHANGELOG_CATEGORIES, PUBLISHERS, SEMVER_PATTERN, UNRELEASED } from '../config.js'
@@ -588,7 +589,7 @@ export function createPreReleaseTrigger(
 
     const t = options.t()
     const rules = releaseRules(config)
-    const cwd = agent.session.header.cwd ?? process.cwd()
+    const cwd = resolveCwd(options.cwd, agent.session) ?? process.cwd()
     const sessionId = String(agent.session.id)
     options.log(t('trigger.pre_release.detected'))
 
