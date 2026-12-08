@@ -328,8 +328,13 @@ export function detectRelease(
     // rather than the first word.
     const start = subcommandIndex(wordsAfter)
     if (start === undefined) continue
-    const subcommand = wordsAfter[start]
-    const rest = wordsAfter.slice(start + 1)
+    // Yarn Berry spells the registry commands with its own namespace:
+    // `yarn npm publish` uploads exactly as `yarn publish` does, and reading
+    // `npm` as the subcommand made the one spelling the toolchain documents
+    // invisible to both this check and the outward guard.
+    const namespaced = program === 'yarn' && wordsAfter[start] === 'npm'
+    const subcommand = wordsAfter[namespaced ? start + 1 : start]
+    const rest = wordsAfter.slice(namespaced ? start + 2 : start + 1)
 
     if (subcommand === 'version') {
       versionBump = versionBumpOf(rest)

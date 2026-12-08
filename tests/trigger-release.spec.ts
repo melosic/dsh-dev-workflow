@@ -134,6 +134,13 @@ describe('src/triggers/pre-release.ts', () => {
     })
     expect(detectRelease('pnpm -r publish')).toEqual({ publishTag: 'latest' })
     expect(detectRelease('pnpm -w publish --tag next')).toEqual({ publishTag: 'next' })
+    // Yarn Berry publishes through a `npm` subcommand of its own; the first free
+    // word is not the verb, so reading it as one found no publish at all.
+    expect(detectRelease('yarn npm publish')).toEqual({ publishTag: 'latest' })
+    expect(detectRelease('yarn npm publish --tag next')).toEqual({ publishTag: 'next' })
+    expect(detectRelease('yarn npm publish --dry-run')).toBeUndefined()
+    expect(detectRelease('yarn npm info')).toBeUndefined()
+    expect(detectRelease('yarn install')).toBeUndefined()
 
     for (const command of [
       'git tag',
