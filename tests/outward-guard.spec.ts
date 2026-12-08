@@ -190,4 +190,26 @@ describe('src/guard/outward-guard.ts', () => {
     const { state } = await run('npm publish')
     expect(state.guardHits()).toEqual({ 'security.guard.outward_publish': 1 })
   })
+
+  it('gates an outward call written on a later line', () => {
+    // A newline separates commands exactly as `;` does. Read as plain
+    // whitespace it merged the lines, so an agent that wrote `git status` and
+    // then `npm publish` under it published with no gate in the way, while the
+    // same two commands joined by `;` were asked about.
+    expect(classify('git status\nnpm publish')).toMatchObject({
+      reason: 'security.guard.outward_publish',
+    })
+    expect(classify('git status\ngh pr create --title t --body b')).toMatchObject({
+      reason: 'security.guard.outward_pull_request',
+    })
+    expect(classify('git status\ngh issue close 5')).toMatchObject({
+      reason: 'security.guard.outward_issue',
+    })
+    expect(classify('git status\ngit tag v1.0.0')).toMatchObject({
+      reason: 'security.guard.outward_tag',
+    })
+    expect(classify('cd packages/core\r\nnpm publish')).toMatchObject({
+      reason: 'security.guard.outward_publish',
+    })
+  })
 })

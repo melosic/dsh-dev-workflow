@@ -8,6 +8,7 @@ import { createTranslator } from '../src/i18n.js'
 import { createWorkflowState } from '../src/state.js'
 import {
   createPrePrTrigger,
+  detectIssue,
   detectPullRequest,
   evaluatePullRequest,
 } from '../src/triggers/pre-pr.js'
@@ -171,6 +172,17 @@ describe('src/triggers/pre-pr.ts', () => {
     ]) {
       expect(detectPullRequest(command), command).toBeUndefined()
     }
+  })
+
+  it('sees a pull request or an issue write on a later line', () => {
+    // Read as plain whitespace, the newline glued the second command onto the
+    // first, so neither the pull-request check nor the outward guard saw the
+    // `gh` call at all.
+    expect(
+      detectPullRequest('git status\ngh pr create --title "feat(a): b" --body "x"'),
+    ).toMatchObject({ title: 'feat(a): b', body: 'x' })
+    expect(detectIssue('git status\ngh issue close 5')).toBe(true)
+    expect(detectIssue('git status\r\ngh issue close 5')).toBe(true)
   })
 
   it('asks about a title that breaks the commit conventions', async () => {

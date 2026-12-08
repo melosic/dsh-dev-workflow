@@ -108,6 +108,83 @@ describe('segments', () => {
   })
 })
 
+describe('one lexer behind both readings', () => {
+  /**
+   * The programs and their arguments, as plain strings, for comparing the two
+   * readings against each other without the quoting each word carries.
+   * @param command - the shell command line.
+   * @returns the programs and argument texts, in order.
+   */
+  const programs = (command: string) =>
+    wordInvocations(quoteCommandWords(command)).map((found) => ({
+      program: found.program,
+      args: found.args.map((word) => word.value),
+    }))
+
+  it('ends a command at a newline, not only at a semicolon', () => {
+    // A newline separates two commands exactly as `;` does. Reading it as plain
+    // whitespace merged the lines into one command whose second half became
+    // arguments of the first, so `git status` followed by `npm publish` on the
+    // next line was read as a publish of nothing: the release trigger, the
+    // outward guard, the issue guard and the commit trigger all stopped seeing
+    // the second line, while the same two commands joined by `;` were caught.
+    expect(tokenize('git status\ngit push origin main')).toEqual([
+      'git',
+      'status',
+      '\n',
+      'git',
+      'push',
+      'origin',
+      'main',
+    ])
+    expect(programs('cd packages/core\nnpm publish')).toEqual([
+      { program: 'cd', args: ['packages/core'] },
+      { program: 'npm', args: ['publish'] },
+    ])
+  })
+
+  it('ends a command at a carriage return that a Windows line ending left behind', () => {
+    expect(programs('cd packages/core\r\nnpm publish')).toEqual([
+      { program: 'cd', args: ['packages/core'] },
+      { program: 'npm', args: ['publish'] },
+    ])
+  })
+
+  it('drops a write redirect target in both readings', () => {
+    // `cmd > out` names a file the command writes; `out` is not one of its
+    // arguments. The word reading used to keep it, because an empty flush
+    // cleared the flag the redirect had just set.
+    expect(tokenize('cmd > out 2>&1')).toEqual(['cmd'])
+    expect(quoteCommandWords('cmd > out 2>&1').map((word) => word.value)).toEqual(['cmd'])
+    expect(tokenize('cmd &> log')).toEqual(['cmd'])
+    expect(quoteCommandWords('cmd &> log').map((word) => word.value)).toEqual(['cmd'])
+  })
+
+  it('agrees on where the commands are, whatever else the two readings differ on', () => {
+    // The readings are not meant to be identical: only the word reading keeps
+    // the written text of a substitution, because a check has to tell "a name
+    // was given but cannot be read" from "no name was given". They must still
+    // agree on the command boundaries, which is what this pins.
+    const commands = [
+      'git status\ngit push origin main',
+      'cd packages/core\r\nnpm publish',
+      'git tag v$(cat VERSION)',
+      'echo $(git push --force)',
+      'cat $(rm -rf /)',
+      'cmd > out 2>&1',
+      'cmd &> log',
+      'a;b\nc && d',
+    ]
+    const boundary = (words: string[]): string =>
+      words.filter((word) => word === ';' || word === '\n').join('')
+    for (const command of commands) {
+      const fromTokens = boundary(tokenize(command))
+      const fromWords = boundary(quoteCommandWords(command).map((word) => word.value))
+      expect(fromWords, command).toBe(fromTokens)
+    }
+  })
+})
+
 describe('skipWrappers', () => {
   it('peels stacked wrappers, not just the first', () => {
     expect(programWords(['nohup', 'doas', 'git', 'push'])).toEqual(['git', 'push'])
