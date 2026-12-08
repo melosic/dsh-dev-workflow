@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Config } from '../src/config.js'
 import { createTranslator } from '../src/i18n.js'
 import { createWorkflowState } from '../src/state.js'
@@ -121,6 +121,36 @@ describe('src/guard/file-guard.ts', () => {
       '.ssh/id_rsa',
     )
     expect(rule(detectFile({ command: 'grep AWS .env' }, 'bash', Config({})))).toBe('.env')
+  })
+
+  // Outside quotes a backslash escapes the character after it, so `cat .\env`
+  // reads the same file as `cat .env`. Read as a path separator instead it became
+  // `./env`, which matched no rule and passed. On Windows the same backslash does
+  // separate components, so the spelling really is a different file there and the
+  // guard must not invent a match. The platform is stubbed so both readings are
+  // exercised on whichever machine runs the suite.
+  it('reads a dotenv file spelled with an escape instead of a backslash', () => {
+    const reason = (command: string) => rule(detectFile({ command }, 'bash', Config({})))
+    const platform = vi.spyOn(process, 'platform', 'get')
+    try {
+      platform.mockReturnValue('linux')
+      expect(reason('cat .\\env')).toBe('.env')
+      expect(reason('cat .e\\nv')).toBe('.env')
+      expect(reason('cat .\\e\\n\\v')).toBe('.env')
+      expect(reason('cat ~/.ss\\h/id_rsa')).toBe('.ssh/id_rsa')
+      // A quoted spelling says the same thing with no escape to read.
+      expect(reason('cat ".env"')).toBe('.env')
+      expect(reason("cat .e''nv")).toBe('.env')
+
+      platform.mockReturnValue('win32')
+      // The same backslashes separate components here, so nothing is unescaped.
+      expect(reason('cat .\\env')).toBeUndefined()
+      expect(reason('cat .\\e\\n\\v')).toBeUndefined()
+      // A path whose backslashes really are separators still matches as written.
+      expect(reason('cat C:\\repo\\.env')).toBe('.env')
+    } finally {
+      platform.mockRestore()
+    }
   })
 
   it('reads the command inside a shell wrapper', () => {

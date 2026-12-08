@@ -225,6 +225,30 @@ export function matchesPattern(path: string, pattern: string): boolean {
 }
 
 /**
+ * The same path read the other way round, when a backslash could be an escape.
+ *
+ * On POSIX a backslash outside quotes quotes the next character, so `cat
+ * .\env` opens `.env` — but the lexer keeps a backslash it does not recognise
+ * as an escape, because that is what holds `C:\Users\me\.env` together. Both
+ * readings are real, and `fold` can only apply one of them: it treats the
+ * backslash as a separator, which turned `.\env` into `./env` and let the
+ * protected file be read by spelling it with an escape. Checking the other
+ * reading as well costs one match per candidate and closes that spelling
+ * without giving up the Windows one.
+ * @param path - the path a call names, as written.
+ * @returns the path with every backslash removed, or `undefined` when there is
+ *   no backslash to remove.
+ */
+function escapedForm(path: string): string | undefined {
+  // On Windows a backslash separates path components and quotes nothing, so
+  // `.\env` is not `.env` there and must not be read as it.
+  if (process.platform === 'win32') return undefined
+  if (!path.includes('\\')) return undefined
+  const unescaped = path.replace(/\\/g, '')
+  return unescaped === path ? undefined : unescaped
+}
+
+/**
  * The first protected path among some candidates.
  * @param candidates - paths a call names, in argument order.
  * @param patterns - `fileGuard.noRead`.
@@ -238,6 +262,10 @@ function match(
     if (candidate === '') continue
     for (const pattern of patterns) {
       if (matchesPattern(candidate, pattern)) return { path: candidate, pattern }
+      const escaped = escapedForm(candidate)
+      if (escaped !== undefined && matchesPattern(escaped, pattern)) {
+        return { path: candidate, pattern }
+      }
     }
   }
   return undefined
