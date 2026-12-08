@@ -1,6 +1,6 @@
 import type { Config } from '../config.js'
 import { commandOf, gitInvocations } from '../shell.js'
-import { detectIssue, detectPullRequest } from '../triggers/pre-pr.js'
+import { detectIssue, detectPullRequest, detectPullRequestChange } from '../triggers/pre-pr.js'
 import { detectRelease } from '../triggers/pre-release.js'
 import { createGuardApprover } from './approval.js'
 import type { ApprovalService } from './approval.js'
@@ -69,7 +69,7 @@ export function detectOutward(command: string, config: Config): GuardHit | undef
     hits.push({ reason: 'security.guard.outward_publish', action: guard.publish.get() })
   }
 
-  if (detectPullRequest(command) !== undefined) {
+  if (detectPullRequest(command) !== undefined || detectPullRequestChange(command)) {
     hits.push({ reason: 'security.guard.outward_pull_request', action: guard.pullRequest.get() })
   }
   if (detectIssue(command)) {

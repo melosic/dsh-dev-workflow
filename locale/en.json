@@ -87,7 +87,7 @@
   "security.guard.outward_push.label": "push",
   "security.guard.outward_tag": "A tag is a public marker on a commit; other people start building against it.",
   "security.guard.outward_tag.label": "tag",
-  "security.guard.outward_pull_request": "Opening a pull request asks other people to review this branch.",
+  "security.guard.outward_pull_request": "Changing a pull request is visible to everyone watching this repository, and a merge puts the branch on the one everyone else builds from.",
   "security.guard.outward_pull_request.label": "pull request",
   "security.guard.outward_issue": "Opening an issue files a public report against this repository, where other people will read it.",
   "security.guard.outward_issue.label": "open an issue",

@@ -72,7 +72,7 @@ file-guard 管**不该被读**的路径，secret-guard 管**发出即泄漏**的
 | --- | --- | --- | --- |
 | 任意 `git push`（不只强推） | `outwardGuard.push` | `ask` | 分支以用户的名义出现在远端 |
 | `git tag <name>`（建标签，不是读标签） | `outwardGuard.tag` | `ask` | 标签是公开标记，别人据此开始构建 |
-| `gh pr create` | `outwardGuard.pullRequest` | `ask` | 等于请其他人来审查这个分支 |
+| `gh pr create`，以及 `merge`、`close`、`reopen`、`review`、`edit` | `outwardGuard.pullRequest` | `ask` | 创建是请人审查；合并是把分支放进别人据此构建的那一条 |
 | `gh issue` 的写操作（`create`、`comment`、`close` 等） | `outwardGuard.issue` | `ask` | 在仓库里公开挂出一条报告，别人会读到 |
 | `npm publish` / `pnpm publish` / `yarn publish` / `yarn npm publish` / `bun publish` | `outwardGuard.publish` | `ask` | 所有安装该包的人都看得见，且无法撤回 |
 
