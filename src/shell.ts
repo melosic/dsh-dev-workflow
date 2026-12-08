@@ -311,190 +311,6 @@ function commandSubstitution(
 }
 
 /**
- * Split a shell command into words, resolving quotes and escaping. Separators
- * survive as their own token so command boundaries can be recovered.
- * @param command - the command line.
- * @param depth - how many substitutions deep this call already is.
- * @returns the tokens, in order.
- */
-export function tokenize(command: string, depth = 0): string[] {
-  const tokens: string[] = []
-  let current = ''
-  let started = false
-  let quote: '"' | "'" | null = null
-  let expansion = false
-  let dropWord = false
-
-  const flush = (): void => {
-    if (!started) return
-    // A write redirect names a file the command writes; it is not one of its
-    // arguments, and keeping it in the stream made `2>/dev/null git push` read
-    // as a command whose program was `null`. A read redirect (`< file`) is
-    // kept, because the file it opens is exactly what the file guard looks for.
-    if (dropWord) {
-      current = ''
-      started = false
-      dropWord = false
-      return
-    }
-    tokens.push(current)
-    current = ''
-    started = false
-  }
-
-  // `2>` and `0<` prefix the operator with the descriptor it applies to, and
-  // that digit is not a word: a shell reads `cmd 2>/dev/null` as one command.
-  const descriptorOnly = (): boolean => started && /^[0-9]+$/.test(current)
-
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command.charAt(index)
-    const next = command.charAt(index + 1)
-    if (quote !== null) {
-      if (char === quote) {
-        quote = null
-        started = true
-        continue
-      }
-      // A single-quoted shell string takes backslashes literally. Inside a
-      // double quoted one a backslash escapes the next character only when the
-      // shell gives that character a meaning: `"C:\Users\x"` is the path it looks
-      // like, not `C:Usersx`, because a shell leaves `\U` alone.
-      if (char === '\\' && quote === '"' && index + 1 < command.length) {
-        if (ESCAPABLE.has(next)) {
-          current += next
-          index += 1
-        } else {
-          current += char
-        }
-      } else {
-        current += char
-      }
-      started = true
-      continue
-    }
-    if (char === '"' || char === "'") {
-      quote = char
-      started = true
-      continue
-    }
-    if (char === '\\' && index + 1 < command.length) {
-      if (ESCAPABLE.has(next)) {
-        current += next
-        index += 1
-      } else {
-        current += char
-      }
-      started = true
-      continue
-    }
-    if (char === '\n') {
-      flush()
-      tokens.push('\n')
-      continue
-    }
-    if (char === ' ' || char === '\t' || char === '\r') {
-      flush()
-      continue
-    }
-    if (char === '&' && next === '&') {
-      flush()
-      tokens.push('&&')
-      index += 1
-      continue
-    }
-    // `cmd &> log` redirects both streams; it is not the `&` that backgrounds
-    // a command, and splitting on it would read the redirect target as a
-    // program of its own.
-    if (char === '&' && next === '>') {
-      flush()
-      dropWord = true
-      index += 1
-      continue
-    }
-    if (char === '|' && next === '|') {
-      flush()
-      tokens.push('||')
-      index += 1
-      continue
-    }
-    if (char === '|' || char === ';' || char === '&') {
-      flush()
-      tokens.push(char)
-      continue
-    }
-    // A redirection ends the word the way a space does. `cat<.env` used to stay
-    // one word that matched no program name, so the file it opens was never a
-    // candidate: no spaces around `<` was a way to read any sensitive file. The
-    // operator itself is dropped rather than kept, because nothing downstream
-    // reads it — the path after it is the part that matters.
-    if (char === '<' || char === '>') {
-      // `2>` names the descriptor; the `2` is not a word of its own. Flushing it
-      // left `2>&1 cat .env` reading as a command whose program was `2`, so the
-      // cat behind the redirect was never a candidate.
-      if (!descriptorOnly()) flush()
-      else {
-        current = ''
-        started = false
-      }
-      // `2>&1` and `>>&` carry a descriptor or an ampersand with them; stepping
-      // over the pair keeps the descriptor from being read as an argument and
-      // the `&` from being read as a separator.
-      if (next === '&') {
-        let scan = index + 2
-        while (scan < command.length && /[0-9-]/.test(command.charAt(scan))) scan += 1
-        index = scan - 1
-      } else {
-        if (next === '>') index += 1
-        // Only a write redirect loses its target: `2>/dev/null git push` names no
-        // file a reader would open, while `cat < .env` names exactly one.
-        dropWord = char === '>'
-      }
-      continue
-    }
-    // `echo $(git push --force)` runs what is inside the substitution, so it is
-    // read as a command of its own — at the cost of also reading text that only
-    // interpolates. Unbalanced text stays a word, as it would in a shell.
-    //
-    // The boundary goes *before* the spliced words as well as after them: the
-    // substitution is a command in its own right, so `cat $(rm -rf /)` must not
-    // read as one command whose program is `cat` and whose arguments look
-    // harmless. Only the closing `;` used to be pushed, which left the inner
-    // words attached to whatever command preceded them.
-    if ((char === '$' && next === '(') || char === '`') {
-      const substituted = commandSubstitution(command, index)
-      if (depth < MAX_SUBSTITUTION_DEPTH && !substituted.text.includes('\n')) {
-        flush()
-        tokens.push(';')
-        tokens.push(...tokenize(substituted.text, depth + 1))
-        tokens.push(';')
-        index = substituted.end - 1
-        continue
-      }
-    }
-    // A `${...}` parameter expansion is one word, so its braces are part of it.
-    if (char === '{' && current.endsWith('$')) {
-      expansion = true
-      current += char
-      continue
-    }
-    if (char === '}' && expansion) {
-      expansion = false
-      current += char
-      continue
-    }
-    // Subshell and group delimiters only matter for where a command starts.
-    if (char === '(' || char === ')' || char === '{' || char === '}') {
-      flush()
-      continue
-    }
-    current += char
-    started = true
-  }
-  flush()
-  return tokens
-}
-
-/**
  * One word of a command line, with what the shell does to it.
  *
  * The checks need this and the guards do not: a guard acts on a program name, so
@@ -517,18 +333,24 @@ export interface CommandWord {
 }
 
 /**
- * Read a command line as words that say how they were written.
+ * Read a command line as words, separators included.
  *
- * A word is made of one or more adjacent quoted or unquoted runs, and it is
- * literal unless the shell would resolve part of it: a single quote, a double
- * quote, and a backslash all keep their text, while `$(...)`, a backtick and a
- * parameter expansion do not. A substitution whose own command can be read is
- * spliced into the stream as well, because that inner command is what runs.
+ * There is one lexer because there used to be two. `tokenize` and
+ * {@link quoteCommandWords} each implemented quoting, escaping, substitution and
+ * redirection for themselves, and they drifted: one treated a newline as a
+ * separator and the other as plain whitespace, so `git status` followed by
+ * `npm publish` on the next line read as one command whose second half were
+ * arguments of the first, and five recognisers stopped seeing the publish — and
+ * the commit after that — at all. Two readings of one command line is how a
+ * guard and a check come to disagree. `tokenize` is now this function with
+ * `retainSubstitution` off, so they cannot drift again.
  * @param command - a shell command line, as a tool would receive it.
  * @param depth - how many substitutions deep this call already is.
+ * @param retainSubstitution - keep the written text of a `$(...)` as part of
+ * the word it sits in, instead of dropping it and flushing the part before it.
  * @returns the words of every command in it, in order.
  */
-export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
+function lexWords(command: string, depth: number, retainSubstitution: boolean): CommandWord[] {
   const words: CommandWord[] = []
   let value = ''
   let started = false
@@ -537,16 +359,26 @@ export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
   let dropWord = false
 
   const flush = (): void => {
-    if (started && !dropWord) words.push({ value, literal: !opaque })
+    // An empty flush must leave the drop alone. `cmd > out` sets it at the `>`,
+    // and the space before `out` flushes nothing; clearing the flag there left
+    // `out` in the stream as an argument of `cmd`, which is the one thing the
+    // redirect rule exists to prevent.
+    if (!started) return
+    if (!dropWord) words.push({ value, literal: !opaque })
     value = ''
     started = false
     opaque = false
     dropWord = false
   }
 
-  // Same rule as in {@link tokenize}: the digits before a redirect are its
-  // descriptor, not an argument and not the program.
+  // `2>` and `0<` prefix the operator with the descriptor it applies to, and
+  // that digit is not a word: a shell reads `cmd 2>/dev/null` as one command.
   const descriptorOnly = (): boolean => started && /^[0-9]+$/.test(value)
+
+  const separator = (text: string): void => {
+    flush()
+    words.push({ value: text, literal: true })
+  }
 
   for (let index = 0; index < command.length; index += 1) {
     const char = command.charAt(index)
@@ -577,9 +409,8 @@ export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
       continue
     }
     // Outside quotes a backslash escapes only the characters a shell gives it a
-    // meaning to, exactly as {@link tokenize} reads it. Swallowing every
-    // backslash turned `C:\Users\x\.env` into `C:Usersx.env` here while the
-    // guards read the path intact — one command line, two answers.
+    // meaning to. Swallowing every backslash turned `C:\Users\x\.env` into
+    // `C:Usersx.env`, so the guards read a path the shell never wrote.
     if (char === '\\' && index + 1 < command.length) {
       if (ESCAPABLE.has(next)) {
         value += next
@@ -590,13 +421,19 @@ export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
       started = true
       continue
     }
-    if (char === '\n' || char === ' ' || char === '\t' || char === '\r') {
+    // A newline ends a command just as `;` does. Reading it as a space merged
+    // every line of a multi-line command into the one before it.
+    if (char === '\n') {
+      separator('\n')
+      continue
+    }
+    if (char === ' ' || char === '\t' || char === '\r') {
       flush()
       continue
     }
     // `cmd &> log` redirects both streams; it is not the `&` that backgrounds a
-    // command, and splitting on it would read the redirect target as a word of
-    // its own.
+    // command, and splitting on it would read the redirect target as a program
+    // of its own.
     if (char === '&' && next === '>') {
       flush()
       dropWord = true
@@ -604,46 +441,58 @@ export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
       continue
     }
     if (char === '&' && next === '&') {
-      flush()
-      words.push({ value: '&&', literal: true })
+      separator('&&')
       index += 1
       continue
     }
     if (char === '|' && next === '|') {
-      flush()
-      words.push({ value: '||', literal: true })
+      separator('||')
       index += 1
       continue
     }
     if (char === '|' || char === ';' || char === '&') {
-      flush()
-      words.push({ value: char, literal: true })
+      separator(char)
       continue
     }
-    // A redirection separates the same way it does in {@link tokenize}. The
-    // operator is dropped: a caller wants the words around it, and the file a
-    // redirection names is a path whichever of `<`, `>` or `>>` introduced it.
+    // A redirection ends the word the way a space does. `cat<.env` used to stay
+    // one word that matched no program name, so the file it opens was never a
+    // candidate: no spaces around `<` was a way to read any sensitive file. The
+    // operator itself is dropped rather than kept, because nothing downstream
+    // reads it — the path after it is the part that matters.
     if (char === '<' || char === '>') {
-      // A bare descriptor belongs to the redirection, exactly as in
-      // {@link tokenize}: `2>&1 cat .env` names `cat`, not `2`.
+      // `2>` names the descriptor; the `2` is not a word of its own. Flushing it
+      // left `2>&1 cat .env` reading as a command whose program was `2`, so the
+      // cat behind the redirect was never a candidate.
       if (!descriptorOnly()) flush()
       else {
         value = ''
         started = false
         opaque = false
       }
+      // `2>&1` and `>>&` carry a descriptor or an ampersand with them; stepping
+      // over the pair keeps the descriptor from being read as an argument and
+      // the `&` from being read as a separator.
       if (next === '&') {
         let scan = index + 2
         while (scan < command.length && /[0-9-]/.test(command.charAt(scan))) scan += 1
         index = scan - 1
       } else {
         if (next === '>') index += 1
-        // Same split as {@link tokenize}: a write redirect names no word of the
-        // command, while a read redirect names the file that is the point of it.
+        // Only a write redirect loses its target: `2>/dev/null git push` names no
+        // file a reader would open, while `cat < .env` names exactly one.
         dropWord = char === '>'
       }
       continue
     }
+    // `echo $(git push --force)` runs what is inside the substitution, so it is
+    // read as a command of its own — at the cost of also reading text that only
+    // interpolates. Unbalanced text stays a word, as it would in a shell.
+    //
+    // The boundary goes *before* the spliced words as well as after them: the
+    // substitution is a command in its own right, so `cat $(rm -rf /)` must not
+    // read as one command whose program is `cat` and whose arguments look
+    // harmless. Only the closing `;` used to be pushed, which left the inner
+    // words attached to whatever command preceded them.
     if ((char === '$' && next === '(') || char === '`') {
       // The substitution's own value is not this word's value: keep it as
       // written for the callers that only look at text, and mark the word as
@@ -653,26 +502,32 @@ export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
       if (depth < MAX_SUBSTITUTION_DEPTH && !substituted.text.includes('\n')) {
         // The text already read belongs to the same shell word: `git tag
         // v$(cat VERSION)` names one tag whose first half is knowable and whose
-        // second half is not. Keeping the two halves together is what lets the
+        // second half is not. Keeping the two halves together is what lets a
         // caller say "a name was given but cannot be read", which is a warning,
-        // instead of judging the fragment `v` as the whole name.
-        words.push({
-          value: `${value}${command.slice(index, substituted.end)}`,
-          literal: false,
-        })
-        // Same boundary {@link tokenize} keeps: the substitution runs as a
-        // command of its own, so its words are not arguments of the command in
-        // front of it.
+        // instead of judging the fragment `v` as the whole name. A caller that
+        // only reads program names has no use for it and drops it instead.
+        if (retainSubstitution) {
+          if (!dropWord) {
+            words.push({
+              value: `${value}${command.slice(index, substituted.end)}`,
+              literal: false,
+            })
+          }
+        } else {
+          flush()
+        }
         words.push({ value: ';', literal: true })
-        words.push(...quoteCommandWords(substituted.text, depth + 1))
+        words.push(...lexWords(substituted.text, depth + 1, retainSubstitution))
         words.push({ value: ';', literal: true })
         value = ''
         started = false
         opaque = false
+        dropWord = false
         index = substituted.end - 1
         continue
       }
     }
+    // A `${...}` parameter expansion is one word, so its braces are part of it.
     if (char === '{' && value.endsWith('$')) {
       expansion = true
       opaque = true
@@ -686,6 +541,7 @@ export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
       started = true
       continue
     }
+    // Subshell and group delimiters only matter for where a command starts.
     if (char === '(' || char === ')' || char === '{' || char === '}') {
       flush()
       continue
@@ -696,6 +552,33 @@ export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
   }
   flush()
   return words
+}
+
+/**
+ * Split a shell command into words, resolving quotes and escaping. Separators
+ * survive as their own token so command boundaries can be recovered.
+ * @param command - the command line.
+ * @param depth - how many substitutions deep this call already is.
+ * @returns the tokens, in order.
+ */
+export function tokenize(command: string, depth = 0): string[] {
+  return lexWords(command, depth, false).map((word) => word.value)
+}
+
+/**
+ * Read a command line as words that say how they were written.
+ *
+ * A word is made of one or more adjacent quoted or unquoted runs, and it is
+ * literal unless the shell would resolve part of it: a single quote, a double
+ * quote, and a backslash all keep their text, while `$(...)`, a backtick and a
+ * parameter expansion do not. A substitution whose own command can be read is
+ * spliced into the stream as well, because that inner command is what runs.
+ * @param command - a shell command line, as a tool would receive it.
+ * @param depth - how many substitutions deep this call already is.
+ * @returns the words of every command in it, in order.
+ */
+export function quoteCommandWords(command: string, depth = 0): CommandWord[] {
+  return lexWords(command, depth, true)
 }
 
 /**

@@ -41,6 +41,14 @@
 - 写 issue 的动作（`gh issue create`、`comment`、`close` 等）以前没有守卫：现归入 outward-guard，新增 `outwardGuard.issue`，读操作不算。
 - 审批策略为 `never` 时，内层守卫的拒绝不再吞掉本层的发现：触发器把自己的清单追加进那段理由，决定仍是上游的。
 - 会话中途 `cd` 后，检查仍在会话启动的目录里跑 git：触发器、`check_doc_sync`、`/dev-workflow` 与审计日志改读 `workingDirectory` 服务，读不到才回落到会话头。
+- 换行分隔的第二条命令不再被整条吞掉：`quoteCommandWords()` 把换行当空白，两行被读成「一条命令 + 它的参数」。
+- 于是 `git status` 换行接 `npm publish`、`gh pr create`、`gh issue close`、`git tag`、`git commit` 都不触发。
+- 用 `;` 或 `&&` 连起来的同样两行会被拦下，所以换行是一条绕过路径，四处触发器与 outward-guard 都受影响。
+- `cmd > out` 与 `cmd &> log` 的重定向目标不再留在参数里：空的 flush 先清掉了 drop 标志。
+- 写重定向的目标不是命令的词，读重定向（`cat < .env`）的目标才是。
+- `tokenize()` 与 `quoteCommandWords()` 合并为同一个 `lexWords()`，不再各写一份引号/转义/替换处理。
+- 两份实现已经漂移过一次（就是换行那条），而「下次记得两边都改」不是能守住的约束。
+- 合并后 `tokenize()` 的输出逐字节不变，差别只剩保留 `$(...)` 原样文本的那一个开关。
 
 ### Changed
 

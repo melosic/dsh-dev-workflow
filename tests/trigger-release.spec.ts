@@ -151,6 +151,22 @@ describe('src/triggers/pre-release.ts', () => {
     }
   })
 
+  it('sees a release on a later line of the same command', () => {
+    // A newline separates commands exactly as `;` does. Read as plain
+    // whitespace, the publish on the second line became an argument of the
+    // first command and the trigger never fired — while the same two commands
+    // joined by `;` were caught. An agent writing a multi-line command is the
+    // ordinary case, not an exotic one.
+    expect(detectRelease('git tag v0.2.0\nnpm publish')).toEqual({
+      tag: 'v0.2.0',
+      publishTag: 'latest',
+    })
+    expect(detectRelease('git commit -m x\nnpm publish')).toEqual({ publishTag: 'latest' })
+    expect(detectRelease('set -e\ngit tag v1.2.0')).toEqual({ tag: 'v1.2.0' })
+    // A Windows line ending leaves a carriage return behind; it separates too.
+    expect(detectRelease('git commit -m x\r\nnpm publish')).toEqual({ publishTag: 'latest' })
+  })
+
   it('asks when the unreleased section holds nothing', async () => {
     const { listener, state } = trigger()
     const directory = project('0.1.0', EMPTY_CHANGELOG)

@@ -264,6 +264,14 @@ PR 检查多问一次仓库：`src/tools/merge-preview.ts` 用
    `npm publish`、`gh pr create` 都从这一步往下判；五道守卫共用它，所以包装词只需在这里处理一次。
 5. `gitInvocations()` 在它之上跳过 `-C`、`-c`、`--git-dir` 等带值的全局选项，取出子命令。
 
+`tokenize()` 与 `quoteCommandWords()`（带出处的版本，见 [TRIGGERS.md](TRIGGERS.md#什么算一次提交)）
+都是同一个 `lexWords()` 的薄包装，**不是两份实现**。它们曾经是两份，于是对「换行算不算分隔符」
+分道扬镳：一份认，一份不认。一行 `git status` 后面跟一行 `npm publish` 就被读成一条命令，
+第二条成了第一条的参数，五个识别器全部看不见它——而用 `;` 连起来的同样两行会被拦下。
+一条命令行被读出两个答案，正是守卫和检查互相矛盾的方式。现在只有一份词法，两者的差别只剩
+`retainSubstitution` 一个开关：只有 `quoteCommandWords()` 保留 `$(...)` 的原样文本，
+因为判定需要区分「给了名字但读不出来」和「没给名字」。
+
 它的**刻意的能力边界**：引号里的 `git commit` 不算命令；`sh -c "git push --force"` 这类
 **shell 的 `-c` 参数**会被再次当作命令行解析（`SHELLS` 集合：`sh`、`bash`、`zsh`、`dash`、
 `ksh`、`ash`），`$(...)` 与反引号里的命令同样递归解析，但**解释器内部**是不透明的——

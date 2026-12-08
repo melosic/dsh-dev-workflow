@@ -83,6 +83,27 @@ describe('src/triggers/pre-commit.ts', () => {
     )
   })
 
+  it('asks about a commit written on a later line', async () => {
+    // A newline separates commands exactly as `;` does. Read as plain
+    // whitespace, the commit on the second line became arguments of the first
+    // command, so this trigger — the one that runs on nearly every turn — saw
+    // no commit and asked nothing.
+    const { listener } = trigger()
+    const decision = await fire(listener, 'echo hi\ngit commit -m "Add the thing"')
+
+    expect(decision.kind).toBe('ask')
+    expect((decision as { reason: string }).reason).toContain(
+      t('tool.check_commit_message.error.missing_type'),
+    )
+  })
+
+  it('asks about a commit a Windows line ending separated', async () => {
+    const { listener } = trigger()
+    const decision = await fire(listener, 'echo hi\r\ngit commit -m "Add the thing"')
+
+    expect(decision.kind).toBe('ask')
+  })
+
   it('renders the approval prompt in both client languages', async () => {
     const { listener } = trigger()
     const decision = await fire(listener, 'git commit -m "Add the thing"')
