@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- `gh pr merge`、`close`、`reopen`、`review` 也按对外动作问一次：以前只拦 `create`，合并分支无人问。
 - `yarn npm publish` 认得出是发版：Yarn Berry 的发布是两段式子命令，以前第一个自由词是 `npm` 就被跳过。
 - `cat .\env` 在 POSIX 上算 `.env`：反斜杠在引号外是转义符，被当成路径分隔符后读成了 `./env`。
 - PR 检查改为读仓库自己的 `pull_request_template.md`，不再拿七段硬编码名字去套（中文模板会被要求填它没有的段落）。模板没有可识别标题时只要求描述非空。

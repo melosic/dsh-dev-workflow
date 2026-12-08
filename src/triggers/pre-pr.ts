@@ -53,6 +53,38 @@ const GH_VALUE_OPTIONS = new Set([
 /** `gh` options that take a separate value and may precede the subcommand. */
 const GH_GLOBAL_VALUE_OPTIONS = new Set(['-R', '--repo', '--hostname'])
 
+/** What one `gh` invocation names, once its global options are skipped. */
+export interface GhCommand {
+  /** The command group, such as `pr`, `issue` or `release`. */
+  readonly group: string
+  /** The verb under that group. */
+  readonly verb: string
+  /** Everything after the group, verb first. */
+  readonly args: readonly CommandWord[]
+}
+
+/**
+ * Split a `gh` invocation into the group it names and what follows it.
+ *
+ * `gh` takes global options before the subcommand, and `-R owner/repo` is the
+ * usual one in a repository with more than one remote — reading the first word
+ * as the subcommand saw `-R` and recognised nothing. Every recogniser that reads
+ * a `gh` call has to skip the same options, so they skip them in one place: a
+ * gap in one copy of this preamble is a `gh` call that one gate sees and
+ * another does not.
+ * @param args - the words after the `gh` program itself, as the lexer read them.
+ * @returns the group and verb, or `undefined` when the line names neither.
+ */
+export function ghCommand(args: readonly CommandWord[]): GhCommand | undefined {
+  let index = 0
+  while (index < args.length && GH_GLOBAL_VALUE_OPTIONS.has(args[index]?.value ?? '')) index += 2
+  while (index < args.length && (args[index]?.value ?? '').startsWith('--')) index += 1
+  const group = args[index]?.value
+  const verb = args[index + 1]?.value
+  if (group === undefined || verb === undefined) return undefined
+  return { group, verb, args: args.slice(index + 1) }
+}
+
 /**
  * Section content that answers a question by declining to answer it.
  *
@@ -186,14 +218,9 @@ function pullRequestArguments(args: readonly CommandWord[]): PullRequestCommand 
 export function detectPullRequest(command: string): PullRequestCommand | undefined {
   for (const { program, args } of wordInvocations(quoteCommandWords(command))) {
     if (program !== 'gh' && program !== 'gh.exe') continue
-    // `gh` takes global options before the subcommand, and `-R owner/repo` is
-    // the usual one in a repository with more than one remote — reading the
-    // first word as the subcommand saw `-R` and recognised nothing.
-    let index = 0
-    while (index < args.length && GH_GLOBAL_VALUE_OPTIONS.has(args[index]?.value ?? '')) index += 2
-    while (index < args.length && (args[index]?.value ?? '').startsWith('--')) index += 1
-    if (args[index]?.value !== 'pr') continue
-    const verb = args[index + 1]?.value
+    const gh = ghCommand(args)
+    if (gh?.group !== 'pr') continue
+    const verb = gh.verb
     // `create` is where the title is written; `edit` rewrites it on an existing
     // pull request; `merge` under squash sets the commit text through
     // `--subject`. All three end in the same commit message on the base branch.
@@ -201,8 +228,8 @@ export function detectPullRequest(command: string): PullRequestCommand | undefin
     // For `edit` and `merge` the first word after the verb is the pull request
     // itself, and the description may reference it. `create` has no number here:
     // the forge assigns one only after the call goes through.
-    const number = verb === 'create' ? undefined : /^\d+$/.exec(args[index + 2]?.value ?? '')?.[0]
-    const stated = pullRequestArguments(args.slice(index + 2))
+    const number = verb === 'create' ? undefined : /^\d+$/.exec(gh.args[1]?.value ?? '')?.[0]
+    const stated = pullRequestArguments(gh.args.slice(1))
     // Only the words that reach the base branch's history matter here, and only
     // `create` always writes them. `edit` and `merge` are recognised solely when
     // they state a title: `gh pr merge 13 --squash` writes the commit subject
@@ -215,6 +242,38 @@ export function detectPullRequest(command: string): PullRequestCommand | undefin
 
 /** `gh issue` verbs that only read; every other verb writes to the tracker. */
 const READING_ISSUE_VERBS = new Set(['list', 'view', 'status'])
+
+/** `gh pr` verbs that only read; every other verb changes a pull request. */
+const READING_PR_VERBS = new Set(['list', 'view', 'status', 'diff', 'checks'])
+
+/**
+ * Recognise a `gh` call that changes a pull request other people are watching.
+ *
+ * A separate question from {@link detectPullRequest}: that one asks whether the
+ * line states the title that will land on the base branch, and answers nothing
+ * for `gh pr merge 13 --squash`, which writes a subject this check cannot read.
+ * The outward guard asks whether the line changes something on the remote, and
+ * for that question a merge is the loudest case there is — the branch lands on
+ * the one everyone else builds from. Reading the merge question through the
+ * title recogniser made the guard blind to exactly the action its own premise
+ * names.
+ * @param command - a shell command line, as a tool would receive it.
+ * @returns whether the line changes an existing pull request.
+ */
+export function detectPullRequestChange(command: string): boolean {
+  for (const { program, args } of wordInvocations(quoteCommandWords(command))) {
+    if (program !== 'gh' && program !== 'gh.exe') continue
+    const gh = ghCommand(args)
+    if (gh?.group !== 'pr') continue
+    if (READING_PR_VERBS.has(gh.verb)) continue
+    if (gh.verb === '--help' || gh.verb === '-h' || gh.verb === 'help') continue
+    // `create` opens a pull request rather than changing one; that has its own
+    // gate and its own reason, and saying "already open" about it would be a lie.
+    if (gh.verb === 'create') continue
+    return true
+  }
+  return false
+}
 
 /**
  * Recognise a `gh issue` that writes to the tracker in one shell command.
@@ -230,14 +289,12 @@ const READING_ISSUE_VERBS = new Set(['list', 'view', 'status'])
 export function detectIssue(command: string): boolean {
   for (const { program, args } of wordInvocations(quoteCommandWords(command))) {
     if (program !== 'gh' && program !== 'gh.exe') continue
-    let index = 0
-    while (index < args.length && GH_GLOBAL_VALUE_OPTIONS.has(args[index]?.value ?? '')) index += 2
-    while (index < args.length && (args[index]?.value ?? '').startsWith('--')) index += 1
-    if (args[index]?.value !== 'issue') continue
-    const verb = args[index + 1]?.value
+    const gh = ghCommand(args)
+    if (gh?.group !== 'issue') continue
+    const verb = gh.verb
     // A bare `gh issue` and `gh issue --help` print the command list. Reading
     // the missing verb as a write would ask about help text.
-    if (verb === undefined || verb === '--help' || verb === '-h' || verb === 'help') continue
+    if (verb === '--help' || verb === '-h' || verb === 'help') continue
     if (READING_ISSUE_VERBS.has(verb)) continue
     return true
   }

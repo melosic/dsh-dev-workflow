@@ -118,6 +118,38 @@ describe('src/guard/outward-guard.ts', () => {
     expect(classify('gh issue')).toBeUndefined()
   })
 
+  it('asks about a pull request that is changed, not only one that is opened', () => {
+    // The title check reads a pull request line to find the subject that will
+    // land on the base branch, and a merge states none it can read, so it says
+    // nothing about `gh pr merge 13 --squash`. Asked through that recogniser the
+    // guard was blind to the loudest outward action of all: the branch arriving
+    // on the base branch everyone else builds from.
+    expect(classify('gh pr merge 13 --squash')).toMatchObject({
+      reason: 'security.guard.outward_pull_request',
+      action: 'ask',
+    })
+    expect(classify('gh pr merge 13 --merge --delete-branch')).toMatchObject({
+      reason: 'security.guard.outward_pull_request',
+    })
+    expect(classify('gh pr close 13')).toMatchObject({
+      reason: 'security.guard.outward_pull_request',
+    })
+    expect(classify('gh pr reopen 13')).toMatchObject({
+      reason: 'security.guard.outward_pull_request',
+    })
+    expect(classify('gh pr review 13 --approve')).toMatchObject({
+      reason: 'security.guard.outward_pull_request',
+    })
+    expect(classify('gh pr edit 13 --title x')).toMatchObject({
+      reason: 'security.guard.outward_pull_request',
+    })
+    // Reading a pull request leaves the remote alone, whichever verb is used.
+    expect(classify('gh pr diff 13')).toBeUndefined()
+    expect(classify('gh pr checks 13')).toBeUndefined()
+    expect(classify('gh pr --help')).toBeUndefined()
+    expect(classify('gh pr')).toBeUndefined()
+  })
+
   it('asks about a publish and not about a rehearsal or an install', () => {
     expect(classify('npm publish')).toMatchObject({
       reason: 'security.guard.outward_publish',
