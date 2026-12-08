@@ -242,7 +242,8 @@ PR 到达检查时是「若干标题 + 若干段 `<!-- 这里写什么 -->`」�
   看不到，此时版本规则不跑并记一条 warning，而不是拿 `v$(cat VERSION)` 去比 SemVer。
 - **包管理器扩到 npm / pnpm / yarn / bun**，读 `--tag` / `--tag=`。**没有写 dist-tag
   时记为 `latest`**，因为 npm 确实会把预发布版本也发布到 `latest`——把默认值当成事实，
-  预发布规则才拦得住它。
+  预发布规则才拦得住它。Yarn Berry 的发布是两段式子命令 `yarn npm publish`，第二个词才是
+  子命令；按普通形态只取第一个自由词，会把它当成 `npm` 而整条跳过。
 - **`pnpm --filter <pkg> publish` 读的是被发布那个包的 `package.json`**（相对会话 cwd 解析）。
   读不到就记一条 warning 说比对的是当前目录的版本——拿主包版本去比 tag 是个错误的答案，
   比「读不到」更糟。
@@ -345,7 +346,7 @@ PR 到达检查时是「若干标题 + 若干段 `<!-- 这里写什么 -->`」�
 | `git tag <name>`（建标签，不是读标签） | `outwardGuard.tag` | `ask` |
 | `gh pr create` | `outwardGuard.pullRequest` | `ask` |
 | `gh issue` 的写操作（`create`、`comment`、`close` 等） | `outwardGuard.issue` | `ask` |
-| `npm publish` / `pnpm publish` | `outwardGuard.publish` | `ask` |
+| `npm publish` / `pnpm publish` / `yarn publish` / `yarn npm publish` / `bun publish` | `outwardGuard.publish` | `ask` |
 
 - **普通 `git push` 也拦。** 强推是另一个、更严重的问题，仍归 `gitGuard.forcePush`；
   这里拦的是「把分支推到远端」本身。同一条 `git push --force` 会同时命中两道守卫，

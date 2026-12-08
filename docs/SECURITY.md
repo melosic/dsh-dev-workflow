@@ -74,7 +74,7 @@ file-guard 管**不该被读**的路径，secret-guard 管**发出即泄漏**的
 | `git tag <name>`（建标签，不是读标签） | `outwardGuard.tag` | `ask` | 标签是公开标记，别人据此开始构建 |
 | `gh pr create` | `outwardGuard.pullRequest` | `ask` | 等于请其他人来审查这个分支 |
 | `gh issue` 的写操作（`create`、`comment`、`close` 等） | `outwardGuard.issue` | `ask` | 在仓库里公开挂出一条报告，别人会读到 |
-| `npm publish` / `pnpm publish` | `outwardGuard.publish` | `ask` | 所有安装该包的人都看得见，且无法撤回 |
+| `npm publish` / `pnpm publish` / `yarn publish` / `yarn npm publish` / `bun publish` | `outwardGuard.publish` | `ask` | 所有安装该包的人都看得见，且无法撤回 |
 
 **五项默认全是 `ask`，不是 `deny`。** 这是本插件里唯一一道「本机不会丢任何东西」的守卫，
 要的是同意而非阻拦：用户点头，命令原样放行。写 `deny` 会把「先问一句」变成「此路不通」，
