@@ -422,6 +422,13 @@ gh release create v<版本号> --title "v<版本号>" --notes-file docs/releases
 工作流看到页面已存在就原样留着并跳过，所以重跑一个中途失败的任务不会冲掉手改的文字。
 手动补建时用同一条命令，不要用 `--generate-notes`：
 
+**发布页的署名取决于谁建了它。** 工作流里的 `GH_TOKEN` 是 Actions 自己的令牌，它建的
+发布页归 `github-actions[bot]`，GitHub 没有「事后改作者」这个操作。在发布机上手动建的
+才是你的名字。v0.8.0 就是这样：工作流先建、署名是 bot，随后 `gh release delete v0.8.0`
+（它不删 tag）再按上面那条命令重建，作者才变回仓库所有者。要让 tag 触发的发布页也署你的
+名，只能把 `GH_TOKEN` 换成一个只对本仓库有 `contents: write` 的 fine-grained PAT——多一个
+需要轮换的长效凭据，所以没这么做。
+
 **`--generate-notes` 生成的是 PR 标题清单，不是发布页。** 它按 tag 区间列出
 「fix(shell): read a newline as a command boundary by @melosic in #96」这一行一条，
 带 `/pull/96` 链接。那回答的是「谁提交了这个 PR」，而发布页要回答的是「对我意味着什么、
