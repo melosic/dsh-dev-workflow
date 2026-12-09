@@ -116,7 +116,14 @@ mentioned and dropped.
 - The commits on the branch are squashed away and never appear in `main`'s
   history. This is why the PR title matters more than any single commit on the
   branch.
-- Delete the branch as soon as the pull request is merged.
+- Delete the branch as soon as the pull request is merged, and have the
+  repository owner turn on **Automatically delete head branches**
+  (`delete_branch_on_merge`) so it needs no one to remember: squash merge
+  already left the branch's commits unreachable from `main`, so what remains is
+  a stale ref that reads as unfinished work. **That is the owner's setting to
+  change, not an agent's.** The plugin writes nothing to a repository, and an
+  agent that ran `gh api` for it would be altering shared configuration nobody
+  asked it to touch.
 
 ### Branch Protection
 

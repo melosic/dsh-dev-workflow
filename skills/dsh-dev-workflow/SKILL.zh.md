@@ -87,7 +87,11 @@ description: >
   Conventional Commits。
 - 分支上的提交会被压掉，永远不会出现在 `main` 的历史里。这就是为什么 PR 标题比分支上
   任何单个提交都重要。
-- PR 一合并就删掉分支。
+- PR 一合并就删掉分支，并请仓库所有者打开 **Automatically delete head branches**
+  （`delete_branch_on_merge`），让它不必靠谁记得：squash 之后分支上的提交本来就已经不在
+  `main` 的历史里，留下来的只是一个让人误以为还有活没干的旧 ref。**这是所有者该改的设置，
+  不是 agent 该改的。** 插件不往仓库里写任何东西，agent 自己跑去 `gh api` 动它，就是在改
+  没人让它改的共享配置。
 
 ### 分支保护
 

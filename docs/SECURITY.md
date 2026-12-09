@@ -87,6 +87,10 @@ file-guard 管**不该被读**的路径，secret-guard 管**发出即泄漏**的
 
 - `gh release create` / `gh release edit`：发布页同样是公开文本，但标签已经由上一行守着，
   再挡一次只是同一个决定问两遍，所以没做。它默认不被拦截。
+- `gh api` 的任何写操作（`-X PATCH` / `-X DELETE` / `-X POST`）：这个口子能把上面每一项
+  都绕过去，也能改仓库设置本身（例如 `delete_branch_on_merge`）。没做不是因为等价，
+  而是因为它不是一个可以按词分类的动词——路径才是语义所在，而本守卫只读命令行的词。
+  插件也从不往仓库里写东西：仓库设置归所有者，不归 agent。
 - 在 GitHub Actions 里跑的 `npm publish`（`.github/workflows/release.yml`，由 `v*` 标签触发）：
   它发生在 CI 里，不在任何 DSH 会话中，插件的钩子看不到它。这道发布由工作流自己的
   「tag 与 `package.json` 版本一致」门禁和 provenance 负责，与本插件无关。
