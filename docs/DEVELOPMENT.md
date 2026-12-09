@@ -219,6 +219,16 @@ runner 六小时才报错），并按 ref 配了 `concurrency` 取消进行中�
     `<h3 id>` 锚点、指向同一个版本号，最后一行的 `Full Changelog:` 从 `CHANGELOG.md` 里
     该版本的上一个版本比过来。发布页本身在 GitHub 上，仓库里能查的只有这份模板——模板留着
     旧区间，发出去的就是一个能点开、指向错误 diff 的链接。
+15. **`package.json` 的三个仓库 URL 指向同一个仓库**：`repository.url`、`homepage`、`bugs.url`
+    解析出的路径逐字符相同。npm 的 provenance 用 `GITHUB_REPOSITORY` 拼声明里的仓库地址，
+    而 GitHub 的规范拼写是全小写——`Melosic` 会让 `npm publish` 回 `422 Failed to validate
+    repository information`，看起来像凭据错，实际是大小写。CI 里没有 `GITHUB_REPOSITORY`
+    时只比三个字段彼此一致。
+16. **发布页是一个仓库内文件，且中英两半条目数相同**：`docs/releases/v<本版本>.md` 必须存在，
+    必须有一对 `<h3 id="cn-v...">` / `en` 锚点且版本号对得上，不得残留 `TODO`（半个页面
+    没翻译看起来和翻译完的一样），不得出现 `/pull/数字` 链接（那是 PR 清单，不是发布页），
+    中文半页的条目数还必须不少于 `CHANGELOG.md` 该版本的条目数。发布页在**发布 PR 里**写，
+    所以这些都能在 tag 之前查出来。
 
 CI 只校验 key 对齐，**不校验翻译正确性**——那条 key 在两种语言里语义是否一致，是人工审查项。
 

@@ -11,6 +11,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 发布页改成仓库里的 `docs/releases/v<版本号>.md`，随发布 PR 提交并翻译，`ci:checks` 第 16 项守着两半条目数。
+
 ## [0.8.0] - 2026-12-09
 
 ### Fixed
