@@ -36,10 +36,14 @@ DSH 是 Cordis 微内核：内核只提供上下文、服务注册与事件总�
 src/
 ├── index.ts                  插件入口：构造 Runtime，注册/注销全部资源
 ├── config.ts                 Schemastery 配置面（唯一声明处，每个字段带默认值）
+├── scope.ts                  这个仓库要不要规则（`scope: marked` 时读标记文件）
 ├── i18n.ts                   locale 解析 + 字典读写 + t()
 ├── state.ts                  会话内去重状态与守卫命中计数（纯内存）
+├── cwd.ts                    会话当前目录（header 只记起点，`cd` 之后要问服务）
 ├── shell.ts                  不跑 shell 的命令行解析（两个特性共用）
 ├── checks.ts                 一次变更的判定逻辑（触发器与 /dev-workflow check 共用）
+├── pr-sections.ts            PR 正文按哪几个 `##` 段落判定（先读模板，配置是覆盖）
+├── approval-policy.ts        `never` 档下不提问（问了也没人答），以及审批接缝缺席时的降级
 ├── git.ts                    通过可选服务 subprocess 运行 git
 ├── skills/provider.ts        技能 provider：目录条目 + 按需全文
 ├── tools/
