@@ -32,12 +32,14 @@ function trigger(
     state?: ReturnType<typeof createWorkflowState>
     approval?: HarnessApproval
     warnings?: string[]
+    tracked?: () => readonly string[]
     git?: GitRunner
   } = {},
 ) {
   const state = options.state ?? createWorkflowState()
   const resolved = Config(options.config ?? {})
-  const git: GitRunner = options.git ?? makeGit(options.files ?? (() => []))
+  const git: GitRunner =
+    options.git ?? makeGit(options.files ?? (() => []), options.tracked ?? (() => ['CHANGELOG.md']))
   const warnings = options.warnings ?? []
   const listener = createPreCommitTrigger({
     config: () => resolved,

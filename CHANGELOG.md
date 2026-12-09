@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- CHANGELOG 规则只在仓库本来就留 CHANGELOG 时才生效：没有它的项目以前每个 `feat` 都被永久拦住，理由是假的。
 - 技能里「把条目加在分类顶部就不会冲突」是错的：顶部和末尾一样撞，改说位置不解决，只有合并顺序能。
 - `gh pr merge`、`close`、`reopen`、`review` 也按对外动作问一次：以前只拦 `create`，合并分支无人问。
 - `yarn npm publish` 认得出是发版：Yarn Berry 的发布是两段式子命令，以前第一个自由词是 `npm` 就被跳过。

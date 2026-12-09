@@ -136,6 +136,8 @@ rename 形态（`old -> new`）取右侧，并还原 git 的 C 风格转义（`\
 
 第三条（`warn.changelog`）在 `feat` 提交里会被升级为阻塞项，见
 [docs/CONFIGURATION.md](CONFIGURATION.md#requirechangelogonfeat-与文档检查的分工)。
+两条都只在仓库本来就留 `config.docs.changelog` 时才提：没有这个文件的项目不是漏写，是这条
+规则对它不成立。
 
 ## `/dev-workflow` 命令
 

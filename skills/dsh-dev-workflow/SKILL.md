@@ -452,7 +452,9 @@ review that skips them is a rubber stamp with a comment attached.
 - Which files those are is configuration, not a constant of this document:
   `docs.readme`, `docs.changelog`, `docs.docsDir`, and `docs.mirrors` name the
   paths the checks actually read. A project with no `docs/` tree simply has fewer
-  rows to fill; the changelog row applies everywhere.
+  rows to fill; the changelog row needs a project that keeps a changelog at all —
+  the check asks whether the file exists before it asks whether this change
+  touched it, so a project without one is silent rather than permanently blocked.
 - Paired files move together or not at all. A half-synced pair is worse than a
   stale one, because it looks maintained.
 - "In sync" means the same structure and the same key facts, not a literal
