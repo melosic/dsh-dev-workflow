@@ -369,14 +369,21 @@ export function harnessConfig(over: Record<string, unknown> = {}): Config {
 /**
  * A git runner whose answers are whatever the spec says the repository holds.
  *
- * Both questions the checks ask are answered from the same list: `status
- * --porcelain` is the working tree, and `diff --cached --name-only -z` is what
- * the next commit would contain. A spec that wants the two to differ passes a
- * runner of its own.
+ * The change set and the working tree are answered from the same list:
+ * `status --porcelain` is the working tree, and `diff --cached --name-only -z`
+ * is what the next commit would contain. `ls-files` answers the different
+ * question "what does this project carry at all", so it is that list plus
+ * {@link tracked}. A spec that wants the two to differ passes a runner of its
+ * own.
  * @param files - read on every call, so a spec can change the working tree.
+ * @param tracked - files the repository carries without this change touching
+ *   them, such as a changelog a feature commit leaves alone.
  * @returns the runner.
  */
-export function makeGit(files: () => readonly string[] = () => []): GitRunner {
+export function makeGit(
+  files: () => readonly string[] = () => [],
+  tracked?: () => readonly string[],
+): GitRunner {
   return {
     cwd: process.cwd(),
     run: async (args): Promise<GitResult> => {
@@ -389,15 +396,16 @@ export function makeGit(files: () => readonly string[] = () => []): GitRunner {
             .join(''),
         }
       }
-      // Everything this runner lists is already tracked, so `ls-files` answers
-      // with the same paths, unadorned. A spec that needs a new file answers
-      // with a runner of its own.
+      // The paths the repository carries: what the change touches, plus
+      // whatever `tracked` adds for files this change does not mention.
+      // `ls-files` answers "does this project keep this file at all", which the
+      // changelog rule needs and a change set cannot say — a spec whose
+      // repository keeps a changelog without touching it has to say so.
       if (args[0] === 'ls-files') {
+        const paths = new Set([...files(), ...(tracked?.() ?? [])])
         return {
           ok: true,
-          stdout: files()
-            .map((file) => `${file}\0`)
-            .join(''),
+          stdout: [...paths].map((file) => `${file}\0`).join(''),
         }
       }
       // `-z` here too: `status --porcelain=v1 -z` is NUL-terminated and

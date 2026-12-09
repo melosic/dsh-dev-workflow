@@ -136,8 +136,8 @@ git 之后**：它管的也是 git（外加 `gh` 与包管理器），但拦的�
 | --- | --- |
 | `checkCommitMessage` | Conventional Commits：类型、格式、标题长度、句尾句号、`!` 与 `BREAKING CHANGE:` 页脚是否配套 |
 | 变更文件集 | 跨模块提交、缺少 scope 的软警告 |
-| `checkDocSync` | 成对文件（README、locale、SKILL）只改一半，且另一半仓库里本来就有 → 报错；改了代码没动文档 / CHANGELOG → 警告 |
-| `rules.requireChangelogOnFeat` | `feat` 提交且**本次提交或分支已有** `config.docs.changelog` → 不阻塞 |
+| `checkDocSync` | 成对文件（README、locale、SKILL）只改一半，且另一半仓库里本来就有 → 报错；改了代码没动文档 / CHANGELOG（仓库里本来有）→ 警告 |
+| `rules.requireChangelogOnFeat` | `feat` 提交、仓库里有 `config.docs.changelog`、且**本次提交或分支已有**该文件 → 不阻塞 |
 
 最后一条把 `config.rules.requireChangelogOnFeat` 与 `checkDocSync` 的同类警告区分开：
 `feat` 要求 CHANGELOG 是硬规则（阻塞），其它类型的 CHANGELOG 缺失只是建议（警告）。
@@ -167,8 +167,9 @@ git 之后**：它管的也是 git（外加 `gh` 与包管理器），但拦的�
 里的路径（含已从工作区删掉的），加上已经在磁盘上的未跟踪文件。读失败时按「都存在」处理，
 退回老规则：读不到不该让检查静默失效。
 
-这一趟只在**真的有一组被拆开**时才读（`splitsMirrorPair()`），所以一次只碰代码、不碰任何成对
-文件的提交，git 调用次数不变。
+这一趟不再挂在「有没有一组被拆开」上：CHANGELOG 的规则问的是同一个问题（这个仓库有没有
+这个文件），所以它每次判定都读，git 调用因此固定多一次。一次调用是固定开销，不随仓库变大，
+换掉一个两个调用点都得各自记住的条件是划算的。
 
 **`feat` 与 CHANGELOG 的规则看的是分支，不是单次提交。** 一个特性拆成几次提交、CHANGELOG 在
 前一次里补过，最后一次提交不该因为没有它而被拦。分支集取自
@@ -177,9 +178,10 @@ git 之后**：它管的也是 git（外加 `gh` 与包管理器），但拦的�
 它只在消息以 `feat` 开头且 `rules.requireChangelogOnFeat` 打开时才读。
 
 `/dev-workflow check` 读的才是工作区——那是它的用途。两者各自的取舍写在上面的对比里。
-**一次普通判定最多跑两次 git**（暂存集 + 工作区）；`-a` 提交只跑一次（工作区那一趟被省掉）；
-拆开了成对文件的提交再加一次（`ls-files`）；`feat` 提交在规则打开时再加两次（merge-base 与
-分支 diff）；其余情形都不会多跑。
+**一次普通判定最多跑三次 git**（暂存集 + 工作区 + `ls-files`）；`-a` 提交只跑两次（工作区
+那一趟被省掉）；`feat` 提交在规则打开时再加两次（merge-base 与分支 diff）；其余情形都不会多跑。
+`ls-files` 是固定一次调用，代价跟仓库大小关系不大，所以它不挂在任何条件上——两条规则都要问
+「这个仓库本来就有什么」，挂条件就得两个调用点各自记住，早晚会错开。
 
 ## 什么算「一次 PR 创建」
 

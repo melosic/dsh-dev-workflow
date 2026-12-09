@@ -7,7 +7,6 @@ import {
   createCheckDocSyncTool,
   listChangedFiles,
   listExistingFiles,
-  splitsMirrorPair,
 } from '../src/tools/check-doc-sync.js'
 import { evaluate, fingerprint, summarize } from '../src/checks.js'
 import { renderCheck } from '../src/tools/result.js'
@@ -323,7 +322,11 @@ describe('src/tools/check-doc-sync.ts', () => {
     const tool = createCheckDocSyncTool({
       t: () => t,
       config: () => config,
-      git: () => makeGit(() => ['src/a.ts']),
+      git: () =>
+        makeGit(
+          () => ['src/a.ts'],
+          () => ['CHANGELOG.md'],
+        ),
     })
     const value = await runTool(tool)
     expect(value).toMatchObject({ ok: true, errors: [] })
@@ -354,12 +357,6 @@ describe('src/tools/check-doc-sync.ts', () => {
     // An empty answer would say "nothing exists here" and turn the mirrored-pair
     // rule off for the whole session.
     expect(await listExistingFiles(makeFailingGit())).toBeUndefined()
-  })
-
-  it('says which path sets split a pair', () => {
-    expect(splitsMirrorPair(['README.md'], config)).toBe(true)
-    expect(splitsMirrorPair(['README.md', 'README.zh.md'], config)).toBe(false)
-    expect(splitsMirrorPair(['src/a.ts'], config)).toBe(false)
   })
 
   it('reads the tree for the tool caller too, so a new repository passes', async () => {
@@ -412,6 +409,27 @@ describe('src/checks.ts', () => {
     expect(outcome.warnings).not.toContain(
       t('tool.check_doc_sync.warn.changelog', { changelog: 'CHANGELOG.md' }),
     )
+  })
+
+  it('does not demand a changelog from a repository that keeps none', () => {
+    // Without this the rule read a project that has no CHANGELOG.md as one that
+    // keeps it and forgot it, and blocked every feat in that project forever.
+    const outcome = evaluate(
+      { message: 'feat(cli): add a flag', files: ['src/a.ts'], existing: ['src/a.ts'] },
+      config,
+      t,
+    )
+    expect(outcome.ok).toBe(true)
+  })
+
+  it('still demands one when the file listing could not be read', () => {
+    // Not knowing whether the changelog exists is not permission to skip it.
+    const outcome = evaluate(
+      { message: 'feat(cli): add a flag', files: ['src/a.ts'], existing: undefined },
+      config,
+      t,
+    )
+    expect(outcome.ok).toBe(false)
   })
 
   it('accepts a feat that does update the changelog', () => {

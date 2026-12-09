@@ -202,28 +202,6 @@ export async function listTrackedChanges(
 }
 
 /**
- * Say whether the given paths touch exactly one half of any mirrored group.
- *
- * Callers use it to decide whether reading the tree is worth a git call: when no
- * group is half-touched, no finding can depend on what already exists, and the
- * existence set can stay unread.
- * @param files - the paths this change touches.
- * @param config - resolved plugin configuration.
- * @returns `true` when a known pairing was changed on one side only.
- */
-export function splitsMirrorPair(files: Iterable<string>, config: Config): boolean {
-  const changed = new Set(files)
-  return config.docs.mirrors
-    .get()
-    .some(
-      (group) =>
-        group.length > 1 &&
-        group.some((path) => changed.has(path)) &&
-        !group.every((path) => changed.has(path)),
-    )
-}
-
-/**
  * Check whether the documents a repository pairs with its code were updated.
  * @param input - the paths this change touches.
  * @param config - resolved plugin configuration.
@@ -297,7 +275,11 @@ export function checkDocSync(input: DocSyncInput, config: Config, t: Translate):
       }),
     )
   }
-  if (code.length > 0 && !changed.has(changelog)) {
+  // The same question the blocking rule asks, and the same answer: a repository
+  // that keeps no changelog is not behind on it. Advisory rather than silent, so
+  // a repository that keeps it elsewhere still sees the line.
+  const keepsChangelog = existing === undefined || existing.has(changelog)
+  if (code.length > 0 && keepsChangelog && !changed.has(changelog)) {
     warnings.push(t('tool.check_doc_sync.warn.changelog', { changelog }))
   }
 
@@ -385,11 +367,13 @@ export function createCheckDocSyncTool(options: {
         files = listed.files
       }
       const config = options.config()
-      // Answered only when a split pairing makes it matter, so an ordinary check
-      // still costs the one git read it always did.
-      const existing = splitsMirrorPair(files, config)
-        ? await listExistingFiles(options.git(cwd), exec.signal)
-        : undefined
+      // The changelog advisory asks the same question the mirrored-pair rule
+      // does — does this repository carry the file at all — so the read runs
+      // whenever a changelog line could be raised, not only for a split pair.
+      const existing =
+        config.docsCheck.enabled.get() === false
+          ? undefined
+          : await listExistingFiles(options.git(cwd), exec.signal)
       return checkDocSync({ files, ...(existing === undefined ? {} : { existing }) }, config, t)
     },
   })

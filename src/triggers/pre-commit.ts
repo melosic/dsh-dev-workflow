@@ -12,7 +12,6 @@ import {
   listExistingFiles,
   listStagedFiles,
   listTrackedChanges,
-  splitsMirrorPair,
 } from '../tools/check-doc-sync.js'
 import {
   amendedMessage,
@@ -130,12 +129,12 @@ export function createPreCommitTrigger(
       feature && config.rules.requireChangelogOnFeat.get()
         ? await listBranchFiles(runner, exec.signal)
         : []
-    // A pair half in this commit is only a mistake when the project keeps the
-    // other half: the first commit of a brand-new repository stages README.md
-    // and nothing else, and there is no README.zh.md to have left behind. The
-    // read costs a git call, so it only runs when a pairing was actually split.
+    // Two rules ask what the repository already carries: whether a mirrored
+    // pair was split, and whether a changelog exists to have been left out.
+    // The read is one git call at a fixed cost, so it is not worth a condition
+    // that two callers would have to keep in step.
     const existing =
-      files !== undefined && config.docsCheck.enabled.get() && splitsMirrorPair(files, config)
+      files !== undefined && config.docsCheck.enabled.get()
         ? await listExistingFiles(runner, exec.signal)
         : undefined
     // What the inspection could not read travels with the input, not next to the

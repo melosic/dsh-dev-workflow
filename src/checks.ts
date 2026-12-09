@@ -336,13 +336,24 @@ export function evaluate(input: EvaluationInput, config: Config, t: Translate): 
 
     const type = input.message === undefined ? undefined : /^([a-z]+)/.exec(input.message)?.[1]
     const changelog = config.docs.changelog.get()
+    // A repository that keeps no changelog cannot have left it out of a commit.
+    // Only a caller that read the tree can answer this; `undefined` means it
+    // could not tell, and the rule then holds as it always did — a read that
+    // failed must never be what switches a rule off. The mirrored-pair rule
+    // draws the same line for the same reason.
+    const keepsChangelog = input.existing === undefined || input.existing.includes(changelog)
     // "Carried by this change" is satisfied by the change under review or by an
     // earlier commit on the branch. A feature built over several commits updates
     // the changelog once, and the rule is about the branch, not the commit that
     // happens to be the last one.
     const carriesChangelog =
       input.files.includes(changelog) || (input.branchFiles ?? []).includes(changelog)
-    if (config.rules.requireChangelogOnFeat.get() && type === 'feat' && !carriesChangelog) {
+    if (
+      config.rules.requireChangelogOnFeat.get() &&
+      type === 'feat' &&
+      keepsChangelog &&
+      !carriesChangelog
+    ) {
       // The documentation check already says this softly. The repository rule
       // makes it blocking for a feature, so the advisory line is replaced
       // rather than repeated.

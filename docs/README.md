@@ -67,6 +67,7 @@
   成本会落在最不该花的读者身上。
 - 面向用户的运行时文本走 `t()`，双语放在 `locale/en.json` 与 `locale/zh.json`。
 - 描述**当前 `main` 的状态**，不写「计划中」的功能。未实现的东西不是文档，是愿望。
-- 改了行为就同 PR 改文档。`check_doc_sync` 会在代码变更没带上文档或 CHANGELOG 条目时给出警告，
+- 改了行为就同 PR 改文档。`check_doc_sync` 会在代码变更没带上文档或 CHANGELOG 条目时给出警告
+  （CHANGELOG 那条只在仓库本来就留 CHANGELOG 时才提），
   成对文件（README 双语、locale 双语、SKILL 双语）只改一半时则是**阻塞性错误**；
   翻译正确性与「文档是否说清楚了」是人工审查项，CI 不替你判断。

@@ -119,7 +119,7 @@ DSH 的启用单位是 profile，而 profile 是按机器存在的：插件装�
 
 | 字段 | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
-| `requireChangelogOnFeat` | `boolean` | `true` | `feat` 提交必须带上 CHANGELOG 改动，否则阻塞（本次提交或分支已有都算） |
+| `requireChangelogOnFeat` | `boolean` | `true` | `feat` 提交必须带上 CHANGELOG 改动，否则阻塞（本次提交或分支已有都算；仓库里根本没有 CHANGELOG 时不管） |
 
 分支命名与提交头部格式都不在这里配：前者是团队约定、插件不检查（没有触发器盯「建分支」这个
 动作，见 `docs/TRIGGERS.md`），后者的类型清单是 `commitCheck.types`、长度是
@@ -201,6 +201,10 @@ DSH 的启用单位是 profile，而 profile 是按机器存在的：插件装�
 | --- | --- | --- |
 | `feat` | 是 | **阻塞**（`rules.requireChangelogOnFeat`） |
 | 其它类型 | 是 | 软警告 |
+
+两条都先问一句「这个仓库有 CHANGELOG 吗」。没有就都不出声：一个从来不留 CHANGELOG 的项目
+不是「这次忘了写」，而是这条规则对它不成立——否则每个 `feat` 都会被永久拦住，且拦的理由
+是假的。这份清单读不到时按「有」处理：读失败不等于没有，不能让一次失败的读把规则关掉。
 
 同一次判定里只会出现一条：升级为阻塞时，那条软警告会被移除，不重复提示同一件事
 （`src/checks.ts:309-318`）。
