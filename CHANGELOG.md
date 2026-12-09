@@ -60,7 +60,7 @@
 - `.github/dependabot.yml` 按版本区间跳过 TypeScript 7：`typescript-eslint` 的 peer 上界是 `<6.1.0`，装了 7 之后 `pnpm lint` 还没读到文件就退出。
 - 开发依赖里七个 `@deepseek-ai/*` 包退回 `0.2.1-rc.2`，与 `@deepseek-ai/dsh` 和声明支持的名单同版：之前一半在 rc.4，CI 跑的是两个版本的混合树。
 - DSH 支持名单加上 `0.2.2-rc.5`，八个 `@deepseek-ai/*` 开发依赖一并升到该版本：rc.5 把 `dsh-tools` 的类型拆了文件、cordis 到 4.1.0，逐字核对后源码不需要改。
-- 技能的分支模型写明打开 `delete_branch_on_merge`：squash 合并后剩下的旧分支读起来像还有活没干。
+- 技能的分支模型写明 `delete_branch_on_merge` 该由仓库所有者打开，插件不写仓库设置；`docs/SECURITY.md` 的对外覆盖面补上 `gh api` 写操作这一条真实的缺口。
 
 ## [0.7.0] - 2026-10-29
 
