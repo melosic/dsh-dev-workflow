@@ -94,6 +94,14 @@
 //    previous released version and ends at that same version. A template that
 //    keeps a stale range is how a release page ends up linking to the wrong
 //    diff, which renders as a valid link and gets read as correct.
+//
+// 15. `repository.url`, `homepage` and `bugs.url` name the same repository, and
+//    in CI that repository is spelled exactly as provenance will spell it. The
+//    provenance statement is built from `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`
+//    by libnpmpublish, and GitHub's canonical form is lowercase, so a path
+//    written `Melosic` publishes nothing: the registry answers `422 … Failed to
+//    validate repository information`. That reads as a credentials problem and
+//    stops the entire release, so it is compared here instead.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -730,6 +738,48 @@ if (languages.size !== 2 || templateVersions.size !== 1) {
   )
 }
 ok('release page template keeps both languages and the right compare range', before)
+
+// 15. The published repository path, as described above.
+before = mark()
+// Only the owner/repo pair is compared, so the path is cut to its first two
+// segments: `…/dsh-dev-workflow.git`, `…#readme` and `…/issues` all name the
+// same repository, and anything deeper is not what npm sees.
+const githubPath = (url) => {
+  if (typeof url !== 'string') return undefined
+  const path = url
+    .replace(/^git\+/, '')
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/\.git$/, '')
+  const [owner, repo] = path.split(/[#?]/)[0].split('/').filter(Boolean).slice(0, 2)
+  return repo === undefined ? undefined : `${owner}/${repo}`
+}
+const declaredPaths = {
+  'repository.url': githubPath(pkg.repository?.url),
+  homepage: githubPath(pkg.homepage),
+  'bugs.url': githubPath(pkg.bugs?.url),
+}
+const distinctPaths = new Set(Object.values(declaredPaths).filter((value) => value !== undefined))
+if (distinctPaths.size !== 1) {
+  failures.push(
+    `package.json: repository.url, homepage and bugs.url name different repositories ` +
+      `(${Object.entries(declaredPaths)
+        .map(([field, value]) => `${field}=${value ?? 'absent'}`)
+        .join(', ')})`,
+  )
+} else {
+  const declaredPath = [...distinctPaths][0]
+  // Set by Actions on every run; absent on a laptop, where only the agreement
+  // above can be judged. The registry comparison is exact, not case-insensitive:
+  // it passes here or it fails at publish, and there is no third outcome.
+  const canonical = (process.env.GITHUB_REPOSITORY ?? '').trim()
+  if (canonical !== '' && declaredPath !== canonical) {
+    failures.push(
+      `package.json: repository path is "${declaredPath}" but provenance will name ` +
+        `"${canonical}" - npm compares them character for character and rejects the publish`,
+    )
+  }
+}
+ok('repository, homepage and bugs name one repository', before)
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`error: ${failure}`)
