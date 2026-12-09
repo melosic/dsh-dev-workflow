@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { COMMIT_TYPES, Config } from '../src/config.js'
 import { createFormScope, loadPanel, volatilePaths } from './harness.js'
@@ -30,6 +32,29 @@ const accepts = (path: readonly string[], value: unknown): boolean => {
 
 const keyOf = (path: readonly string[]): string => path.join('.')
 const { description, namespaces } = await loadPanel(createFormScope(Config({})))
+
+// `cordis.patch.yml` is read with the include plugin's own YAML dialect
+// (`JSON_SCHEMA` plus a `!!js` scalar type), so the check resolves that plugin
+// through `@deepseek-ai/dsh` and uses its export rather than a YAML library of
+// our own choosing. A patch this parser cannot apply is one DSH cannot apply.
+const includeRequire = createRequire(
+  createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'),
+)
+const includePath = includeRequire.resolve('@deepseek-ai/cordis-plugin-include')
+interface IncludeModule {
+  readonly entryListSchema: unknown
+  readonly applyEntryPatches: (
+    data: unknown[],
+    patches: unknown[],
+    warn: (format: string, ...args: unknown[]) => void,
+  ) => unknown[]
+}
+const include = (await import(pathToFileURL(includePath).href)) as IncludeModule
+const { load } = createRequire(includePath)('js-yaml') as {
+  load: (text: string, options: { schema: unknown }) => unknown
+}
+const loadPatchList = (text: string): unknown[] =>
+  load(text, { schema: include.entryListSchema }) as unknown[]
 
 /** Every item the plan's second step lists as "must be configurable". */
 const REQUIRED = [
@@ -97,10 +122,24 @@ const FILE_ONLY = [
 
 describe('client.js schema agreement', () => {
   it('pairs with the Loader entry the bundle patch installs', () => {
-    const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+    const text = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      name: string
+    }
 
+    // Parsed the way DSH parses it, not read as text. The include plugin warns
+    // rather than throws when a patch does not apply, so a misspelled `insert`
+    // leaves the plugin un-mounted with no error anywhere — and a substring
+    // assertion still finds `id:` in the line beside it.
+    const warnings: string[] = []
+    const rows = include.applyEntryPatches([], loadPatchList(text), (format, ...args) => {
+      let next = 0
+      warnings.push(format.replace(/%C/g, () => JSON.stringify(args[next++])))
+    })
+
+    expect(warnings).toEqual([])
+    expect(rows).toEqual([{ id: description.namespace, name: pkg.name }])
     expect(description.namespace).toBe('dsh-dev-workflow')
-    expect(patch).toContain(`id: ${description.namespace}`)
     expect(namespaces).toEqual([description.namespace])
   })
 
