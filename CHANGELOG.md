@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- 「已有 husky / commitlint」以前指向 `enableOwnTrigger: false`：那会连 PR 正文与发版一起关掉，改指 `commitCheck.enabled: false`。
+- 文档里引用的 `src/` 行号跟着改动漂了，四处按当前代码改回（`checks.ts`、`approval.ts`、`config.ts` 两处）。
 - CHANGELOG 规则只在仓库本来就留 CHANGELOG 时才生效：没有它的项目以前每个 `feat` 都被永久拦住，理由是假的。
 - 技能里「把条目加在分类顶部就不会冲突」是错的：顶部和末尾一样撞，改说位置不解决，只有合并顺序能。
 - `gh pr merge`、`close`、`reopen`、`review` 也按对外动作问一次：以前只拦 `create`，合并分支无人问。

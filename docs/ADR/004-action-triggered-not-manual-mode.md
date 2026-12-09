@@ -46,6 +46,12 @@
 commitlint 自己管这事了」。它是**对仓库现状的描述**，不是让用户临时放宽，且默认值站在
 「要检查」那一侧。
 
+**补记（2026-12）——上面那句「是否已经用 husky / commitlint」把范围说大了。** 这个开关管的是
+三个触发器，而 husky 与 commitlint 能替的只有提交信息那一条，PR 正文与发版检查它们没有对应物。
+所以已经用 husky 的仓库要的是 `commitCheck.enabled: false`——只停提交信息检查，另两个照常——
+而不是 `enableOwnTrigger: false`。后者留给「三个都不想要」的仓库。决定本身不变（仍然只有一个
+`mode` 开关、`enableOwnTrigger` 仍然是对仓库现状的描述），改的是这句话指向哪条配置。
+
 ## 后果
 
 **好的后果**
@@ -97,7 +103,7 @@ commitlint 自己管这事了」。它是**对仓库现状的描述**，不是�
 
 ## 相关
 
-- 实现：`src/config.ts:272`（`mode`）、`src/config.ts:292`（`enableOwnTrigger`）、
+- 实现：`src/config.ts:273`（`mode`）、`src/config.ts:293`（`enableOwnTrigger`）、
   `src/index.ts` 的 `activate()`、`src/triggers/pre-commit.ts`、`src/triggers/pre-pr.ts`、
   `src/triggers/pre-release.ts`
 - 状态与去重：`src/state.ts`（key 形状、每会话去重）

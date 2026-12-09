@@ -207,7 +207,7 @@ DSH 的启用单位是 profile，而 profile 是按机器存在的：插件装�
 是假的。这份清单读不到时按「有」处理：读失败不等于没有，不能让一次失败的读把规则关掉。
 
 同一次判定里只会出现一条：升级为阻塞时，那条软警告会被移除，不重复提示同一件事
-（`src/checks.ts:309-318`）。
+（`src/checks.ts:357-363`）。
 
 ## `commitCheck`
 
@@ -240,7 +240,7 @@ DSH 的启用单位是 profile，而 profile 是按机器存在的：插件装�
 可调的（`subjectMaxLength`、`requireScope`）——不需要另起一套 advisory 通道。
 
 > **子代理里没有审批面。** 策略设成 `ask` 时，如果当前调用来自子代理，审批服务返回
-> `unavailable`，按 `deny` 结算（`src/guard/approval.ts:154`）。即「问不到人就不放行」，
+> `unavailable`，按 `deny` 结算（`src/guard/approval.ts:127-130`）。即「问不到人就不放行」，
 > 不会因为问不到而降级成允许。守卫本身在子代理里照常生效。
 
 `types` 在面板上是 11 个复选框；直接从文件改可以加入自定义类型，面板会把已选中的自定义值
@@ -464,8 +464,8 @@ DSH 的审批层是**一次性**的：`ApprovalOutcome` 里只有 `allowed-once`
 | --- | --- |
 | 完全关掉插件（零常驻、零介入） | `mode: 'off'` |
 | 只在部分仓库生效（未标记仓库不检查、无目录行） | `scope: 'marked'`，然后在要检查的仓库里跑 `/dev-workflow mark` |
-| 只关掉自带检查（交给 husky / commitlint） | `enableOwnTrigger: false`（管提交 / PR / 发版三个触发器） |
-| 只关掉提交信息检查 | `commitCheck.enabled: false`（PR 标题同样不再按提交规范判） |
+| 只关掉提交信息检查（仓库已有 husky / commitlint 时用这一条） | `commitCheck.enabled: false`（PR 标题也不再按提交规范判；`feat` 的 CHANGELOG 规则、PR 正文与发版检查照旧） |
+| 三个触发器全关掉（提交 / PR / 发版都不再自动介入） | `enableOwnTrigger: false` |
 | 只关掉文档同步检查 | `docsCheck.enabled: false` |
 | 只关掉发版检查的某一条规则 | `releaseCheck.semver` / `changelog` / `changelogCategories` / `prereleaseTag` |
 | 换一套分类名 / 待发布段名 / 发版程序 | `releaseCheck.categories` / `unreleased` / `publishers` |

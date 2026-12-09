@@ -170,7 +170,7 @@ window.__ModuleLoader__.load({
       'hint.requireScope':
         'Off leaves a missing scope as a hint, shown only when the change touches one module.',
       'hint.ownTrigger':
-        'Governs all three triggers: the message and documentation checks before a commit, the title and description checks before a pull request, and the version and changelog checks before a release. Turn it off when the repository already enforces the conventions with husky and commitlint.',
+        'Governs all three triggers: the message and documentation checks before a commit, the title and description checks before a pull request, and the version and changelog checks before a release. Turn it off when none of the three is wanted. A repository that already enforces the commit conventions with husky and commitlint wants the commit check off instead — that leaves the pull request and release checks running.',
       'hint.releaseSemver':
         'The version a tag or publish names must look like a version. Off for a repository that versions by date or build number; the pattern itself is in the configuration file.',
       'hint.genericHighEntropy':
@@ -245,7 +245,7 @@ window.__ModuleLoader__.load({
       'field.locale': '插件文案语言',
       'field.ownTrigger': '运行自带检查（提交 / PR / 发版）',
       'hint.ownTrigger':
-        '管三个触发器：提交前的信息与文档检查、PR 前的标题与描述检查、发版前的版本与 CHANGELOG 检查。仓库自己用 husky / commitlint 兜住规范时关掉它。',
+        '管三个触发器：提交前的信息与文档检查、PR 前的标题与描述检查、发版前的版本与 CHANGELOG 检查。三个都不要时才关掉它。仓库自己用 husky / commitlint 兜住提交规范时，关「检查提交信息」就够，PR 与发版检查照旧。',
       'field.commitEnabled': '检查提交信息',
       'field.onFailure': '出现硬性问题时',
       'field.types': '允许的 type',
