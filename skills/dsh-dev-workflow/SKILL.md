@@ -54,6 +54,11 @@ handing the decision back without saying anything. And match the tone to the
 stakes: a blocking problem is stated plainly and once; a stylistic preference is
 mentioned and dropped.
 
+The one exception is a decision that is genuinely not yours to make and has a
+short list of answers — a merge strategy, a close reason. There, handing it back
+is the point; see *Decisions With a Short List of Answers* for how to offer it
+without it becoming the menu of five.
+
 ## Core Principles
 
 - **Automation over memory.** A rule that tooling can check should be checked by
@@ -803,6 +808,58 @@ modern spelling of `git checkout -- <path>` and is.
   such as gitleaks rather than by eye. If one turns up, rotate the secret —
   deleting the commit is not enough. A secret that reached the remote is already
   exposed.
+
+## Decisions With a Short List of Answers
+
+Most of this document states a rule and leaves nothing to choose. A few decisions
+have no rule — the repository does not settle them and neither does this document,
+and guessing produces a confident wrong answer. For those, offer the answers
+rather than writing a paragraph about them.
+
+Reach for `ask_user_question` when all four hold:
+
+- **The answer changes what happens next**, not only how it is described.
+- **Two or more answers are reasonable here.** If one is wrong, a rule already
+  covers it and a question only interrupts.
+- **The user has not already said it.** Re-asking a decision that is in the
+  conversation teaches its reader to click through prompts without looking, which
+  is worse than never asking.
+- **It cannot be read off the repository.** A merge strategy in `CONTRIBUTING.md`,
+  a release convention in `docs/PUBLISHING.md`, a close reason in the issue
+  thread — read first, and ask only for what is left.
+
+Put the recommended answer first and label it `(Recommended)`. The list is drawn
+in the order it is given, and a reader who trusts you should be able to take the
+first line without reading the rest.
+
+The decisions that qualify:
+
+- **Merge strategy.** `gh pr merge` takes `--squash`, `--merge`, or `--rebase`,
+  and the choice is permanent: it decides whether `main` keeps one commit per pull
+  request and whether the branch's commits survive at all. Offer squash
+  (Recommended, and what the rest of this document assumes), merge commit, rebase.
+- **What to do with work that is already in the working tree.** Commit it as one,
+  split it, reword the message, or leave it alone. These compose — splitting and
+  rewording at once is a real request — so this is the one place `multi_select`
+  belongs. A list that forces a choice between them asks the wrong question.
+- **How far a release goes.** Tag and publish, tag only, or bump the version and
+  stop. Each is a different amount of someone else's work left undone, so a
+  silent choice is a silent decision about their time.
+- **Why an issue or pull request is being closed.** `gh issue close --reason`
+  accepts `completed`, `not planned`, and `duplicate`, and the reason is public.
+  Ask when the thread does not already answer it; do not ask when the user has
+  just said "duplicate of #12".
+
+This is not a fifth guard, and it cannot become one. The pre-execute decision is
+one of allow, deny, cancel, or ask-with-a-reason, and it cannot rewrite the
+arguments it was given — so a guard that wanted a choice could only refuse and
+hope the retry carries the right flag. The choice belongs here, before the command
+is built, which is also the only point where the options are still known.
+
+`ask_user_question` needs a UI provider and a live root agent. In a subagent, or
+in a profile with no provider registered, it fails instead of answering. When
+there is nobody to ask, take the option the repository already states, and say
+which one you took and why.
 
 ## Tool and Guard Boundaries
 
