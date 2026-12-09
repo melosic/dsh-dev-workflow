@@ -367,10 +367,29 @@ Two rules about that template are worth knowing before you copy it:
 - **Paste no CI status.** The platform runs the checks and shows them on the pull
   request; a hand-written "CI passed" is a claim that can be stale by the time it
   is read.
+- **Describe the change, not the round trip.** The description states what the
+  change now is, how it was verified, and what it still cannot do. How many rounds
+  of review it took, which findings were raised and dropped, and the run ids you
+  collected belong in your own notes: a reader arriving later needs the current
+  state, and a disposition list dates the moment it was written.
 
 A pull request is mergeable only when CI is green, the branch is up to date with
 `main`, and every review conversation is resolved. Never merge by bypassing a
 failing check: fix the cause, or report the blocker.
+
+**Resolved means answered, not clicked.** A finding you fixed gets its thread
+resolved with no reply — "Fixed in abc1234" is a line the next reader has to skip
+to reach the ones that matter. A suggestion you decided against gets one sentence
+of reason in that same thread, because the next person will otherwise wonder why
+it is still there. Never resolve someone else's open finding, and never label a
+declined suggestion as fixed.
+
+**A merge carries a name.** GitHub credits the merge to whoever enabled it, not to
+the author, so an agent that merges its own pull request leaves a record saying the
+change went in with no second reader. Prepare the pull request and say it is ready;
+the person who asked for the work merges it, unless they have said otherwise for
+this repository. Auto-merge is the same act with a delay, so it needs the same
+answer.
 
 **Two pull requests in flight will meet in the changelog.** Both add a line under
 the same unreleased heading, so each is clean against the base and the second one
@@ -404,6 +423,12 @@ review that skips them is a rubber stamp with a comment attached.
   conversation is resolved, or ask for the change. Leave nothing in between.
 - Prefer asking for a split over reading it all. A pull request approved without
   being read is worse than one that was never opened.
+- **An automated reviewer is input, not a gate.** Its logins end in `[bot]`, and
+  its comments neither approve work nor authorize it. Warnings are sometimes
+  right: read the code before acting on one. Suggestions often need no change at
+  all — accept one only when it clearly improves the code, and answer the ones you
+  reject as above. Chasing its approval, acknowledging every comment, or answering
+  the same point twice on an unchanged diff is work nobody asked for.
 
 ### Local Verification vs CI
 
