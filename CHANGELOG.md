@@ -14,6 +14,7 @@
 ### Changed
 
 - 发布页改成仓库里的 `docs/releases/v<版本号>.md`，随发布 PR 提交并翻译，`ci:checks` 第 16 项守着两半条目数。
+- 发布页不再由工作流建：CI 里建的归 `github-actions[bot]` 且无法转让，改由会话用本机 `gh` 建，`release.yml` 权限收回 `contents: read`。
 
 ## [0.8.0] - 2026-12-09
 
