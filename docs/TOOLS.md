@@ -180,6 +180,20 @@ rename 形态（`old -> new`）取右侧，并还原 git 的 C 风格转义（`\
 `off` 会调用每个注册返回的 disposer，之后常驻增量为零。它不只是「安静地不回答」——
 理由与实现见 [docs/ARCHITECTURE.md](ARCHITECTURE.md#为什么注册要额外绑一次-effect)。
 
+## 为什么没有自己的「问用户」工具
+
+多选项这件事故意不另注册一个工具。宿主已经有 `ask_user_question`（`dsh-tool-ask-user`，
+支持 `options` 与 `multi_select`），再注册一个只会在同一张界面上放第二个一样的框。
+
+守卫也做不了这件事，不是没做：pre-execute 的决定只有 `allow` / `deny` / `cancel` /
+带理由的 `ask` 四种，且**不能改写参数**（`contracts.d.ts` 的 `PreToolDecision` 明说排除了
+input rewriting，「参数已经记录并展示」）。想给选项的守卫只能拒绝，再指望重试带对参数；
+而它还会在用户已经说过「用 squash 合」之后再问一遍，这正是「同一问题只提示一次」要避免的。
+
+所以选择留在技能层：四类没有规则可循的决策（合并策略、提交怎么处理、发版走到哪、关闭原因）
+写进 [SKILL.md](../skills/dsh-dev-workflow/SKILL.md) 的 *Decisions With a Short List of
+Answers*，由 agent 在拼命令之前问。插件本身仍然一次都不弹。
+
 ## 相关文档
 
 - 配置字段（`codePaths`、`docs`、`mirrors`）：[docs/CONFIGURATION.md](CONFIGURATION.md)
