@@ -718,9 +718,12 @@ upgrade: *what changed for me?* It is not a summary of the commit log.
 `[Unreleased]` is the one section every open branch writes to, which makes it the
 most common conflict in this repository. Three habits keep the conflict small:
 
-- Add your entry at the **top** of its category, not at the bottom. The newest
-  entry is the one a reader most wants first, and appending to the end guarantees
-  a conflict with every other branch that also appended.
+- Add your entry at the **top** of its category — the newest entry is the one a
+  reader most wants first. This does not avoid the conflict: two branches that
+  both insert into the same list collide whether they insert at the top or the
+  bottom, and a server-side merge does not run merge drivers, so a `merge=union`
+  line in `.gitattributes` will not clear the badge. Only the merge order avoids
+  it — decide that before opening the second pull request.
 - Resolve a `CHANGELOG.md` conflict by keeping **both** sides. A changelog
   conflict is never a choice; both entries describe something that happened.
 - After merging `main`, check that your entry is not now duplicated, and that the

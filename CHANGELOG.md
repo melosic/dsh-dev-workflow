@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- 技能里「把条目加在分类顶部就不会冲突」是错的：顶部和末尾一样撞，改说位置不解决，只有合并顺序能。
 - `gh pr merge`、`close`、`reopen`、`review` 也按对外动作问一次：以前只拦 `create`，合并分支无人问。
 - `yarn npm publish` 认得出是发版：Yarn Berry 的发布是两段式子命令，以前第一个自由词是 `npm` 就被跳过。
 - `cat .\env` 在 POSIX 上算 `.env`：反斜杠在引号外是转义符，被当成路径分隔符后读成了 `./env`。
