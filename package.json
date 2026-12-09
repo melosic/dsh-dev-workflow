@@ -33,11 +33,11 @@
   "packageManager": "pnpm@10.30.3",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Melosic/dsh-dev-workflow.git"
+    "url": "git+https://github.com/melosic/dsh-dev-workflow.git"
   },
-  "homepage": "https://github.com/Melosic/dsh-dev-workflow#readme",
+  "homepage": "https://github.com/melosic/dsh-dev-workflow#readme",
   "bugs": {
-    "url": "https://github.com/Melosic/dsh-dev-workflow/issues"
+    "url": "https://github.com/melosic/dsh-dev-workflow/issues"
   },
   "publishConfig": {
     "access": "public"

@@ -346,10 +346,17 @@ tag 打在**发布准备这个提交**上，因为「发布什么」由它定义
    才是记录：报告成功但没落地的情况在这里被抓住，而不是由第一个装包的用户发现。
 
 第 3 步要一个仓库 secret `NPM_TOKEN`（Settings → Secrets and variables → Actions），
-键值用 npm 的 **Automation** 类型，普通 publish token 过不了 2FA。**本仓库目前没有配这个
-secret**：发布是在开发机上手动跑的，tag 推上去时第 3 步会看到版本已在 registry 上而跳过。
-真要交给工作流发布，先把 secret 加上——缺它时工作流会明确写「没有 NPM_TOKEN」并停下，
-而不是把 npm 的 `401` 原样抛出来让人以为是凭据写错了。
+键值用 npm 的 **Automation** 类型，普通 publish token 过不了 2FA。本仓库已配好这个 secret，
+tag 推上去就发布。缺它时工作流会明确写「没有 NPM_TOKEN」并停下，而不是把 npm 的 `401`
+原样抛出来让人以为是凭据写错了。
+
+**provenance 要求 `repository.url` 与仓库路径逐字符一致。** 签名里那段仓库信息由
+`libnpmpublish` 的 `provenance.js` 用 `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}` 拼出来，
+而 GitHub 的规范拼写是全小写。`package.json` 里写成 `Melosic` 时，npm 会回
+`422 Error verifying sigstore provenance bundle: Failed to validate repository information`，
+整个发布停住。这个错看起来像凭据问题，实际是大小写——所以 `ci:checks` 里有一道规则，
+在有 `GITHUB_REPOSITORY` 的环境下直接比对 `repository.url` / `homepage` / `bugs.url`
+解析出的仓库路径，不一致就是红 PR，不必等到发布那一步才发现。
 
 建发布页那一步也是**先问再建**：tag 已经有发布页就原样留着并跳过。理由和发布那步一样
 ——发布不能撤销，重跑一个中途失败的任务是最自然的修复方式；而发布页是本项目手写的中英
