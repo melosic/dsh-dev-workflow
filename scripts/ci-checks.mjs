@@ -116,6 +116,13 @@
 //    entry: a half with fewer is a summary of the other, which the publishing
 //    guide forbids, and the count is the only part of "same facts" a machine can
 //    judge.
+//
+// 17. The module map in `docs/ARCHITECTURE.md` lists exactly the files under
+//    `src/`, in both directions. One missing row is a module the reader is not
+//    told exists; one stale row is a module the reader is told exists after it
+//    was deleted. Neither fails anything on its own, which is why the map had
+//    drifted four files behind before this rule existed: every one of them was
+//    imported by `index.ts`, and nothing in the suite noticed.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -893,6 +900,138 @@ if (!existsSync(releasePage)) {
   }
 }
 ok(`release page for ${pkg.version} is bilingual and entry for entry`, before)
+
+// 17. The module map, as described above. Two directions, because they fail
+//     differently: a file under `src/` with no row is a module the map does not
+//     mention, and a row naming a file that is not there sends a reader looking
+//     for a module that was deleted. The map is a tree drawn with box characters
+//     in a fenced block, so the path of a row is tracked by the directories it is
+//     nested under rather than by the text of the line.
+before = mark()
+/** Every `.ts` file under `src/`, as paths relative to `src/`. */
+const sourceFiles = (directory = 'src') => {
+  const found = []
+  for (const entry of readdirSync(new URL(`${directory}/`, root), { withFileTypes: true })) {
+    const relative = `${directory}/${entry.name}`
+    if (entry.isDirectory()) found.push(...sourceFiles(relative))
+    else if (entry.name.endsWith('.ts')) found.push(relative.slice('src/'.length))
+  }
+  return found
+}
+
+/** The `src/` paths named by the module map's tree, read from its indentation. */
+function mappedFiles() {
+  const lines = readFileSync(new URL('docs/ARCHITECTURE.md', root), 'utf8').split(/\r?\n/)
+  const heading = lines.indexOf('## 模块地图')
+  if (heading === -1) {
+    failures.push('docs/ARCHITECTURE.md: no "## 模块地图" section, so there is no module map')
+    return []
+  }
+  const fence = lines.findIndex((line, index) => index > heading && line.startsWith('```'))
+  const close = lines.findIndex((line, index) => index > fence && line.startsWith('```'))
+  if (fence === -1 || close === -1) {
+    failures.push('docs/ARCHITECTURE.md: the module map is not a fenced code block')
+    return []
+  }
+
+  const paths = []
+  const directories = []
+  for (const line of lines.slice(fence + 1, close)) {
+    const row = /^([│ ]*)[├└]── (\S+)/.exec(line)
+    if (row === null) continue
+    const depth = Math.round(row[1].length / 4)
+    const name = row[2]
+    if (name.endsWith('/')) {
+      // A directory row sets what its children hang under; a later row at the
+      // same depth replaces it, which is what closes one group and opens the next.
+      directories[depth] = name.slice(0, -1)
+      directories.length = depth + 1
+      continue
+    }
+    paths.push([...directories.slice(0, depth), name].join('/'))
+  }
+  return paths
+}
+
+const mapped = mappedFiles()
+const present = new Set(sourceFiles())
+const listed = new Set(mapped)
+if (mapped.length > 0) {
+  for (const file of present) {
+    if (!listed.has(file)) {
+      failures.push(
+        `docs/ARCHITECTURE.md: the module map has no row for src/${file} - a reader is ` +
+          `never told this module exists`,
+      )
+    }
+  }
+  for (const file of listed) {
+    if (!present.has(file)) {
+      failures.push(
+        `docs/ARCHITECTURE.md: the module map lists src/${file}, which does not exist - ` +
+          `the row describes a module that was deleted or renamed`,
+      )
+    }
+  }
+}
+ok(`module map lists all ${present.size} modules and nothing else`, before)
+
+// 18. Markdown that can be followed. A relative link is resolved against the
+//     file that writes it, so a renamed document leaves a 404 that renders as a
+//     normal link and is only found by clicking it. Conflict markers are refused
+//     in every tracked file, not only the `.md` ones: a rebase that left them
+//     commits text nobody meant to write, and this repository had no check for
+//     either case.
+before = mark()
+/** Local link targets in one file, as repository-relative paths. */
+function localLinks(text, file) {
+  const directory = file.includes('/') ? file.slice(0, file.lastIndexOf('/') + 1) : ''
+  const targets = []
+  for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+    const target = match[1]
+    // Anything with a scheme is somebody else's uptime. An in-file anchor is
+    // this file's own business, checked by whoever wrote the heading.
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('#')) continue
+    // `%20` and friends are how a link spells a space; the filesystem wants the
+    // character. Decoded per target so a stray `%` elsewhere cannot throw.
+    const path = decodeURIComponent(target.split('#')[0])
+    if (path === '') continue
+    targets.push({ target, path: path.startsWith('/') ? path.slice(1) : directory + path })
+  }
+  return targets
+}
+
+const trackedFiles = trackedMarkdown()
+for (const file of trackedFiles) {
+  const text = readFileSync(new URL(file, root), 'utf8')
+  for (const { target, path } of localLinks(text, file)) {
+    if (!existsSync(new URL(path, root))) {
+      failures.push(`${file}: link to "${target}" resolves to ${path}, which does not exist`)
+    }
+  }
+}
+/** Every tracked text file, so a conflict marker cannot hide in `src/` either. */
+function trackedText() {
+  return execFileSync('git', ['ls-files', '-z'], {
+    cwd: new URL('.', root),
+    encoding: 'utf8',
+  })
+    .split('\0')
+    .filter((path) => path.length > 0 && !path.startsWith('.dev-docs/'))
+}
+for (const file of trackedText()) {
+  if (!existsSync(new URL(file, root))) continue
+  const bytes = readFileSync(new URL(file, root))
+  if (bytes.includes(0)) continue
+  const lines = bytes.toString('utf8').split(/\r?\n/)
+  const marker = lines.findIndex((line) => /^(?:<{7}|>{7}|={7})(?: |$)/.test(line))
+  if (marker !== -1) {
+    failures.push(
+      `${file}:${marker + 1} holds a merge conflict marker - an unresolved rebase was committed`,
+    )
+  }
+}
+ok(`document links resolve (${trackedFiles.length} files) and no conflict markers remain`, before)
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`error: ${failure}`)
