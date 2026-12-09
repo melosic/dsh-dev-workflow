@@ -102,6 +102,20 @@
 //    written `Melosic` publishes nothing: the registry answers `422 … Failed to
 //    validate repository information`. That reads as a credentials problem and
 //    stops the entire release, so it is compared here instead.
+//
+// 16. `docs/releases/v<version>.md` is the release page, written in the release
+//    pull request by `scripts/release-notes.mjs` and translated there, so it is
+//    reviewable before the tag exists instead of being generated from pull
+//    request titles afterwards. What makes `--generate-notes` unacceptable is
+//    exactly what this rule refuses: the page listed one line per pull request,
+//    with a `/pull/N` link each, which answers "who typed the fix" and not "what
+//    changed for me". `TODO` is refused because the generator leaves the English
+//    half as placeholders — a page that never got translated reads as finished to
+//    everyone who is not looking for it. And the two halves must hold the same
+//    number of entries, because the page is copied from the changelog entry for
+//    entry: a half with fewer is a summary of the other, which the publishing
+//    guide forbids, and the count is the only part of "same facts" a machine can
+//    judge.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -494,6 +508,18 @@ function hasSection(version) {
 if (!hasSection(pkg.version)) {
   failures.push(`CHANGELOG.md: no section for the released version ${pkg.version}`)
 }
+
+/** How many `- ` entries the released section for this version carries. */
+function changelogEntries(version) {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = new RegExp(`^##\\s+\\[?v?${escaped}\\]?[^\\n]*$`, 'm').exec(changelog)
+  if (match === null) return 0
+  const rest = changelog.slice(match.index + match[0].length)
+  const next = rest.search(/^##\s+/m)
+  return (next === -1 ? rest : rest.slice(0, next))
+    .split(/\r?\n/)
+    .filter((line) => /^- /.test(line)).length
+}
 const tags = gitTags()
 for (const tag of tags) {
   if (!/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag) || hasSection(tag.replace(/^v/, ''))) {
@@ -780,6 +806,93 @@ if (distinctPaths.size !== 1) {
   }
 }
 ok('repository, homepage and bugs name one repository', before)
+
+// 16. The release page, as described above. Only the current version is checked:
+//     an older page was reviewed and published, and rewriting history is what
+//     rule 10 refuses to do for released changelog sections either.
+before = mark()
+const releasePage = new URL(`docs/releases/v${pkg.version}.md`, root)
+if (!existsSync(releasePage)) {
+  failures.push(
+    `docs/releases/v${pkg.version}.md is missing - write it with ` +
+      `\`node scripts/release-notes.mjs\` and translate it, or the release page falls back to ` +
+      `a list of pull request titles`,
+  )
+} else {
+  const page = readFileSync(releasePage, 'utf8')
+  const pageAnchors = [...page.matchAll(/<h3 id="(cn|en)-v?(\d+\.\d+\.\d+)">/g)]
+  const halves = pageAnchors.map((anchor) => anchor[1])
+  if (halves.length !== 2 || halves[0] === halves[1]) {
+    failures.push(
+      `docs/releases/v${pkg.version}.md: expected one <h3 id> anchor per language, ` +
+        `found ${halves.length === 0 ? 'none' : halves.join(' and ')}`,
+    )
+  } else if (pageAnchors[0][2] !== pkg.version || pageAnchors[1][2] !== pkg.version) {
+    failures.push(
+      `docs/releases/v${pkg.version}.md: an anchor names ` +
+        `v${pageAnchors.map((anchor) => anchor[2]).join(' / v')}, not v${pkg.version}`,
+    )
+  }
+  if (page.includes('TODO')) {
+    const line = page.split(/\r?\n/).findIndex((text) => text.includes('TODO')) + 1
+    failures.push(
+      `docs/releases/v${pkg.version}.md:${line} still says TODO - the English half was ` +
+        `never translated`,
+    )
+  }
+  // A pull request link answers "who opened this", which is the changelog's question
+  // and not the release page's. Issue links are what the page carries.
+  const pullLinks = [...page.matchAll(/\/pull\/\d+/g)]
+  if (pullLinks.length > 0) {
+    failures.push(
+      `docs/releases/v${pkg.version}.md: ${pullLinks.length} pull request link(s) - the page ` +
+        `is a changelog with an audience, not a list of pull requests`,
+    )
+  }
+  // The split is a split, not a slice: `en` runs to the end, `cn` stops at the
+  // English anchor. Bullets are counted per half but not in the three sections a
+  // release page adds on top of the changelog — upgrade, known issues,
+  // acknowledgements — because those are the page's own content and the changelog
+  // has nothing to compare them against.
+  const pageOnly = new Set([
+    '升级',
+    'Upgrade',
+    '已知问题',
+    'Known issues',
+    '致谢',
+    'Acknowledgements',
+  ])
+  const englishAnchor = page.indexOf('<h3 id="en-')
+  const countEntries = (half) => {
+    let section
+    let count = 0
+    for (const text of half.split(/\r?\n/)) {
+      const category = /^#### (.+)$/.exec(text)
+      if (category) section = category[1].trim()
+      else if (/^- /.test(text) && !pageOnly.has(section)) count += 1
+    }
+    return count
+  }
+  const chineseCount = countEntries(
+    page.slice(0, englishAnchor === -1 ? page.length : englishAnchor),
+  )
+  const englishCount = countEntries(page.slice(englishAnchor === -1 ? 0 : englishAnchor))
+  const recorded = changelogEntries(pkg.version)
+  // Fewer entries than the changelog is an omission; more is a breaking change
+  // restated in its own section, which the template asks for.
+  if (chineseCount !== englishCount) {
+    failures.push(
+      `docs/releases/v${pkg.version}.md: ${chineseCount} entries in the Chinese half and ` +
+        `${englishCount} in the English one - the English half is a translation, not a summary`,
+    )
+  } else if (chineseCount < recorded) {
+    failures.push(
+      `docs/releases/v${pkg.version}.md: ${chineseCount} entries, but CHANGELOG.md records ` +
+        `${recorded} for ${pkg.version} - the page is copied entry for entry`,
+    )
+  }
+}
+ok(`release page for ${pkg.version} is bilingual and entry for entry`, before)
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`error: ${failure}`)

@@ -32,6 +32,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [PUBLISHING.md](PUBLISHING.md) | 发布前检查清单（含 bundle manifest 完整性）、DSH peerDependencies 分段枚举规则、发布命令与验证、撤回与废弃（含 0.x 阶段的撤回策略） |
+| [releases/](releases/) | 每个版本的发布页，中英双语，随发布 PR 提交。`ci:checks` 检查两半条目数一致、没有未翻译的占位 |
 | [../CHANGELOG.md](../CHANGELOG.md) | 版本历史，Keep a Changelog 格式 |
 
 ## 我想知道为什么这样设计

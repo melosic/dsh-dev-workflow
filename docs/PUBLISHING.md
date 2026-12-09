@@ -359,8 +359,10 @@ tag 推上去就发布。缺它时工作流会明确写「没有 NPM_TOKEN」并
 解析出的仓库路径，不一致就是红 PR，不必等到发布那一步才发现。
 
 建发布页那一步也是**先问再建**：tag 已经有发布页就原样留着并跳过。理由和发布那步一样
-——发布不能撤销，重跑一个中途失败的任务是最自然的修复方式；而发布页是本项目手写的中英
-双语页（下一节的模板），用 `--generate-notes` 覆盖它会把已经改好的文字冲掉。
+——发布不能撤销，重跑一个中途失败的任务是最自然的修复方式。页面本身来自
+`docs/releases/v<版本号>.md`：它在发布 PR 里写、在那里翻译，所以是**发 tag 之前**就 review
+过的文件，工作流只负责把它抄上去。找不到这个文件时工作流直接失败，不会退回
+`--generate-notes`，因为那生成的是一份 PR 标题清单（详见第七步）。
 
 本项目是 scoped 包，`package.json` 里已有 `publishConfig.access: "public"`——
 **scoped 包漏掉 public 会导致默认私有、装不到**，这个字段是防呆，工作流里也显式带着
@@ -391,19 +393,39 @@ npm view @melosic/dsh-dev-workflow dist-tags --registry=https://registry.npmjs.o
 
 ### 第七步：GitHub Release
 
-工作流最后一步已经建好了发布页（`gh release create … --generate-notes`），不要重复创建。
-手动走完之后要补时：
+发布页写在 `docs/releases/v<版本号>.md` 里，**在发布 PR 内完成**。顺序是有意的：文件先
+review、先翻译，tag 之后才推，所以页面上没有一句话是发布那一刻才凭空生成的。
 
 ```bash
-gh release create v<版本号> --title "v<版本号>" --generate-notes
+node scripts/release-notes.mjs        # 生成中文半页，英文半页留 TODO 占位
+$EDITOR docs/releases/v<版本号>.md    # 翻译英文半页，按模板补升级 / 已知问题 / 致谢
 ```
 
-`--generate-notes` 让 GitHub 按 tag 区间生成「What's Changed」清单，**没有任何本地文件参与**：
-不用先把 changelog 抄进一个临时文件，也就不会因为某次忘记复制而缺这一节。
-（SKILL.md 里写的 `<(awk ...)` 是 bash 进程替换，在 PowerShell 里不可用。）
+生成器读 `CHANGELOG.md` 该版本的段，一条条目一行，并给出两样 changelog 里没有的东西：
+`@作者` 取自并入的那次 squash 提交，issue 链接取自该 PR 关掉的 issue。**不给 PR 链接**——
+读者的问题是「这是谁报的」，PR 编号回答的是「这是谁改的」。作者名会先经 `gh api users/<name>`
+归一成 GitHub 的规范登录名，否则 git 里记的 `Melosic` 与 GitHub 的 `melosic` 会同时出现。
 
-它生成的是 PR 标题清单，不是发布页：需要中英双语与升级/已知问题三节时，按下一节的模板
-写完，再用 `gh release edit v<版本号> --notes-file <一个仓库内的文件>` 覆盖。
+`ci:checks` 第 16 项守着这个文件：**两半条目数必须相同**（英文半页是译文，不是第二份摘要），
+中文半页的条目数不得少于 changelog 该版本的条目数，出现 `TODO` 或任何 `/pull/数字` 链接就红。
+所以在 PR 里就能看到页面是否完整，不必等 tag。
+
+**英文那一半必须由人翻。** 生成器留的是占位，不是机翻——这是唯一一步脚本做不到的事，
+也是这一节不能省略的原因。
+
+tag 推上去之后工作流最后一步才建发布页：
+
+```bash
+gh release create v<版本号> --title "v<版本号>" --notes-file docs/releases/v<版本号>.md
+```
+
+工作流看到页面已存在就原样留着并跳过，所以重跑一个中途失败的任务不会冲掉手改的文字。
+手动补建时用同一条命令，不要用 `--generate-notes`：
+
+**`--generate-notes` 生成的是 PR 标题清单，不是发布页。** 它按 tag 区间列出
+「fix(shell): read a newline as a command boundary by @melosic in #96」这一行一条，
+带 `/pull/96` 链接。那回答的是「谁提交了这个 PR」，而发布页要回答的是「对我意味着什么、
+我要不要升级、怎么升」——前者 changelog 已经记了，后者只有逐条翻译过的页面才有。
 
 **条目逐字抄，不重写，也不要在发布页上再加摘要。** 发布页的篇幅因此主要由
 `CHANGELOG.md` 的条目决定：一条一句话、120 字以内，发布页就是短的。要改发布页的条目，
@@ -483,11 +505,14 @@ Full Changelog: [v0.4.2...v0.5.0](https://github.com/Melosic/dsh-dev-workflow/co
 - 内部实现细节、重构流水账、一串 commit hash、每个 PR 的审查过程——都不写，细节给
   changelog 链接。
 
-模板不单独存成文件：它只有几十行，且必须跟着 `CHANGELOG.md` 的段一起变，存成文件反而会
-和 changelog 漂移。发版时把这一节连同 changelog 段落写进**仓库内**的任意临时文件
-（如 `docs/_release-notes.md`，用完删掉），或者干脆用 `--generate-notes` 让 GitHub 按 PR 标题
-生成、再 `gh release edit` 补上 changelog 装不下的三节。**不要写进 `.dev-docs/`**：那个目录被
-`.gitignore` 忽略，克隆出来不存在，照着文档敲的命令在别人机器上就是死路径。
+**上面这个模板不单独存成文件**，它必须跟着 `CHANGELOG.md` 的段一起变，存成文件反而会和
+changelog 漂移。存成文件的是**填好的那一次**：`docs/releases/v<版本号>.md`，每个版本一个，
+随发布 PR 一起提交。两者不是一回事——模板是形状，页面是这一个版本的内容。
+
+页面进仓库的理由是它要**在 tag 之前**被 review 和翻译，而且要有一个能被 `ci:checks`
+检查的位置；临时文件做不到这两件事（用完就删，检查和 review 都赶不上）。**不要写进
+`.dev-docs/`**：那个目录被 `.gitignore` 忽略，克隆出来不存在，照着文档敲的命令在别人机器上
+就是死路径。
 
 ### 改写已经发出去的发布页
 
