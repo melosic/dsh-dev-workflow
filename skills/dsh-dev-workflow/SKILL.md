@@ -116,7 +116,11 @@ mentioned and dropped.
 - The commits on the branch are squashed away and never appear in `main`'s
   history. This is why the PR title matters more than any single commit on the
   branch.
-- Delete the branch as soon as the pull request is merged.
+- Delete the branch as soon as the pull request is merged. Turn on the
+  repository's **Automatically delete head branches** setting
+  (`delete_branch_on_merge`) so it happens without anyone remembering: squash
+  merge already left the branch's commits unreachable from `main`, so what
+  remains is a stale ref that reads as unfinished work.
 
 ### Branch Protection
 
