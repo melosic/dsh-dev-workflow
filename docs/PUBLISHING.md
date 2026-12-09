@@ -358,11 +358,19 @@ tag 推上去就发布。缺它时工作流会明确写「没有 NPM_TOKEN」并
 在有 `GITHUB_REPOSITORY` 的环境下直接比对 `repository.url` / `homepage` / `bugs.url`
 解析出的仓库路径，不一致就是红 PR，不必等到发布那一步才发现。
 
-建发布页那一步也是**先问再建**：tag 已经有发布页就原样留着并跳过。理由和发布那步一样
-——发布不能撤销，重跑一个中途失败的任务是最自然的修复方式。页面本身来自
-`docs/releases/v<版本号>.md`：它在发布 PR 里写、在那里翻译，所以是**发 tag 之前**就 review
-过的文件，工作流只负责把它抄上去。找不到这个文件时工作流直接失败，不会退回
-`--generate-notes`，因为那生成的是一份 PR 标题清单（详见第七步）。
+工作流**不建发布页**，因为它在 GitHub Actions 里跑，那里只有 `github.token`，建出来的页面
+归 `github-actions[bot]`，而 GitHub 没有事后转让发布页的操作。这一步改由**会话里的 agent 在
+本机上建**——用的是操作者自己的 `gh` 登录，所以署的是操作者的名，而人不用动手：
+
+```bash
+gh release create v<版本号> --verify-tag --title "v<版本号>" --notes-file docs/releases/v<版本号>.md
+```
+
+页面内容来自 `docs/releases/v<版本号>.md`：它在发布 PR 里写、在那里翻译，所以是**发 tag 之前**
+就 review 过的文件，`ci:checks` 第 16 项还守着它的完整性。**永远不要退回 `--generate-notes`**，
+那生成的是一份 PR 标题清单（详见第七步）。
+
+`permissions` 因此从 `contents: write` 收回 `contents: read`：工作流不再写仓库，只发布 npm 包。
 
 本项目是 scoped 包，`package.json` 里已有 `publishConfig.access: "public"`——
 **scoped 包漏掉 public 会导致默认私有、装不到**，这个字段是防呆，工作流里也显式带着
@@ -371,7 +379,8 @@ tag 推上去就发布。缺它时工作流会明确写「没有 NPM_TOKEN」并
 **手动发布只剩两个理由**：工作流本身坏了，或者要先发一个 `--tag next` 的预发布。
 两种情况都还是 `npm publish --registry=https://registry.npmjs.org`（预发布加 `--tag next`），
 并且要自己补上工作流会自动做的四步。手动发布没有 provenance——而且之后 tag 再推上去时，
-工作流看到 registry 上已有这个版本会跳过发布（第 3 步），所以发布页照建，attestation 没有。
+工作流看到 registry 上已有这个版本会跳过发布（第 3 步），所以发布页要按第七步自己补上，
+attestation 没有。
 
 **关于 `--tag`：**
 
@@ -393,6 +402,21 @@ npm view @melosic/dsh-dev-workflow dist-tags --registry=https://registry.npmjs.o
 
 ### 第七步：GitHub Release
 
+**发布页由 agent 在本机建，不由工作流建。** 差的是「用谁的登录」，不是「谁来动手」：
+
+```bash
+gh release create v<版本号> --verify-tag --title "v<版本号>" --notes-file docs/releases/v<版本号>.md
+```
+
+工作流里只有 `github.token`，用它建的东西一律归 `github-actions[bot]`，而 GitHub 没有「事后
+把发布页转给别人」这个操作。同一个命令在这台机器上跑，用的是操作者自己的 `gh` 登录，署名就是他
+自己。所以 `release.yml` 里那一步被删掉了，改为在会话里由 agent 执行——你照样只要说一句「发」。
+换成 fine-grained PAT 也能让工作流署你的名，但那是一个需要轮换的长效凭据，只为改一个署名不值得。
+
+内容不会因此漂：页面仍然是 `docs/releases/v<版本号>.md`，**在发布 PR 内写完并翻译**，
+`ci:checks` 第 16 项守着它。漏建也不影响安装，npm 上的包已经发出去了——所以这一步失败时
+不该重推 tag，补建发布页即可。
+
 发布页写在 `docs/releases/v<版本号>.md` 里，**在发布 PR 内完成**。顺序是有意的：文件先
 review、先翻译，tag 之后才推，所以页面上没有一句话是发布那一刻才凭空生成的。
 
@@ -413,14 +437,15 @@ $EDITOR docs/releases/v<版本号>.md    # 翻译英文半页，按模板补升�
 **英文那一半必须由人翻。** 生成器留的是占位，不是机翻——这是唯一一步脚本做不到的事，
 也是这一节不能省略的原因。
 
-tag 推上去之后工作流最后一步才建发布页：
+tag 推上去、工作流的 npm 那几步跑绿之后，在会话里执行：
 
 ```bash
-gh release create v<版本号> --title "v<版本号>" --notes-file docs/releases/v<版本号>.md
+gh release create v<版本号> --verify-tag --title "v<版本号>" --notes-file docs/releases/v<版本号>.md
 ```
 
-工作流看到页面已存在就原样留着并跳过，所以重跑一个中途失败的任务不会冲掉手改的文字。
-手动补建时用同一条命令，不要用 `--generate-notes`：
+`--verify-tag` 让这条命令在 tag 不存在时直接失败，免得手滑建出一个只有页面的空发布。
+顺序上要等 npm 发完再建——页面早于包存在，读者点进去却装不到东西。**重推 tag 不是这里的
+修复方式**：包已经发出去了，重推只会让工作流跑一遍全部跳过。
 
 **`--generate-notes` 生成的是 PR 标题清单，不是发布页。** 它按 tag 区间列出
 「fix(shell): read a newline as a command boundary by @melosic in #96」这一行一条，

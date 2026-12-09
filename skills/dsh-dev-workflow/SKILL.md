@@ -508,6 +508,12 @@ list waives just one of them.
      version, or `npx <package>@latest --version` installs and reports it. If
      the verification fails, check the dist-tag and the registry status before
      assuming the publish succeeded.
+  7. Create the release page from the session, with the notes file the release
+     pull request wrote — not from CI. Anything created there with the Actions
+     token belongs to `github-actions[bot]` for good: GitHub cannot hand a
+     release to another account afterwards, and the same command run here is
+     attributed to whoever is logged in. The page is a reviewed file, so this
+     step only copies it.
 - Do not edit a released section. Corrections become new entries.
 
 ### Pre-release Versions
@@ -844,9 +850,13 @@ The decisions that qualify:
   split it, reword the message, or leave it alone. These compose — splitting and
   rewording at once is a real request — so this is the one place `multi_select`
   belongs. A list that forces a choice between them asks the wrong question.
-- **How far a release goes.** Tag and publish, tag only, or bump the version and
-  stop. Each is a different amount of someone else's work left undone, so a
-  silent choice is a silent decision about their time.
+- **How far a release goes.** Bump the version and stop, tag and let CI publish,
+  or go all the way through the release page. Each is a different amount of
+  someone else's work left undone, so a silent choice is a silent decision about
+  their time. "All the way" is still yours to do — `gh release create` run here is
+  attributed to the operator's login, so saying yes means the page carries their
+  name without them touching a terminal. Ask once, then carry out whichever
+  answer came back; do not ask again at each step.
 - **Why an issue or pull request is being closed.** `gh issue close --reason`
   accepts `completed`, `not planned`, and `duplicate`, and the reason is public.
   Ask when the thread does not already answer it; do not ask when the user has

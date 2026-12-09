@@ -14,7 +14,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
   id-token: write
 
 jobs:
@@ -120,32 +120,20 @@ jobs:
             exit 1
           fi
 
-      # The release page is `docs/releases/v<version>.md`, written and translated
-      # inside the release pull request — so it is reviewed before the tag exists,
-      # and `ci:checks` has already refused a page that is half-written or lists
-      # pull requests. `--generate-notes` would produce exactly that list: one line
-      # per pull request, with a `/pull/N` link, which answers who opened it rather
-      # than what changed for this reader. The file is the source; this step only
-      # copies it.
+      # Deliberately not creating the release page here. Anything created with
+      # `github.token` belongs to `github-actions[bot]`, and GitHub cannot hand a
+      # release over to another account afterwards — the page would carry the bot's
+      # name for good. The page is created from the session that pushed the tag,
+      # with the operator's own `gh` login, so its author is the operator. That
+      # needs no extra credential, which is why it beats a fine-grained PAT.
       #
-      # Same reasoning as the publish step: creating a release for a tag that
-      # already has one cannot be undone, so an existing page is left alone and a
-      # re-run repairs the rest. The file itself is the record either way, which is
-      # why it lives in `docs/releases/` instead of a temporary path.
-      - name: Create the GitHub release
+      # The content still cannot drift: it is `docs/releases/v<version>.md`, written
+      # and translated inside the release pull request, and `ci:checks` refuses a
+      # page that is half-written or lists pull requests.
+      - name: Say what is left to do
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          notes="docs/releases/v$version.md"
-          if [ ! -f "$notes" ]; then
-            echo "$notes is missing; refusing to fall back to --generate-notes" >&2
-            echo "Write it with 'node scripts/release-notes.mjs' and translate it." >&2
-            exit 1
-          fi
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "release page for $GITHUB_REF_NAME already exists; leaving it as it is."
-            exit 0
-          fi
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$notes"
-        env:
-          GH_TOKEN: ${{ github.token }}
+          echo "npm publish finished for $version."
+          echo "Create the release page from the session with the operator's login, so it is theirs:"
+          echo "  gh release create $GITHUB_REF_NAME --verify-tag --title \"$GITHUB_REF_NAME\" --notes-file docs/releases/v$version.md"
