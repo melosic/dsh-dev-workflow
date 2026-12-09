@@ -11,6 +11,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
 ### Fixed
 
 - 「已有 husky / commitlint」以前指向 `enableOwnTrigger: false`：那会连 PR 正文与发版一起关掉，改指 `commitCheck.enabled: false`。
@@ -889,7 +891,8 @@
   默认拒绝任何操作，`'deny'` 只由用户显式配置产生。守卫命中的诊断日志只记规则标识
   （字典 key），不记命令行全文与提交信息内容。
 
-[Unreleased]: https://github.com/Melosic/dsh-dev-workflow/compare/v0.7.0...main
+[Unreleased]: https://github.com/Melosic/dsh-dev-workflow/compare/v0.8.0...main
+[0.8.0]: https://github.com/Melosic/dsh-dev-workflow/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Melosic/dsh-dev-workflow/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Melosic/dsh-dev-workflow/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Melosic/dsh-dev-workflow/compare/v0.4.2...v0.5.0
