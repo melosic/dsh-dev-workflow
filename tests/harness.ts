@@ -721,7 +721,11 @@ export interface LoadedPanel {
   readonly description: PanelDescription
   readonly section: PanelSection
   readonly injected: {
-    readonly hooks: { readonly form: unknown; readonly document: unknown }
+    readonly hooks: {
+      readonly form: unknown
+      readonly document: unknown
+      readonly scope: { getSnapshot(): unknown }
+    }
     readonly actions: {
       readonly edit: (path: readonly string[], value: unknown) => void
       readonly clear: (path: readonly string[]) => void
@@ -731,6 +735,8 @@ export interface LoadedPanel {
     }
     readonly openDocument: () => void
     readonly documentAvailable: boolean
+    readonly markScope: () => void
+    readonly scopeAvailable: boolean
   }
   /** The namespaces the panel asked the settings service for. */
   readonly namespaces: string[]
