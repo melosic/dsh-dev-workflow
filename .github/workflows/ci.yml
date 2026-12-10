@@ -82,6 +82,15 @@ jobs:
         if: github.event_name == 'pull_request'
         run: pnpm exec commitlint --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }}
 
+      # A push straight to `main` skips the two steps below, so it would be the
+      # one way to land a message nothing checked — and a micro-change is
+      # exactly the change nobody reviews. Only the pushed range is checked, so
+      # the grandfathered commits above stay out of it. `before` is all zeros on
+      # a branch's first push, which has no range to walk.
+      - name: Check pushed commit messages
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        run: pnpm exec commitlint --from ${{ github.event.before }} --to ${{ github.event.after }}
+
       # The title is the only text from a pull request that survives into `main`
       # — squash merge writes it as the commit message — and it was the one piece
       # of text nothing checked: the range above covers the branch commits, which
