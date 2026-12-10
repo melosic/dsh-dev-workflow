@@ -267,7 +267,7 @@ Linux/macOS 上按去掉反斜杠后的路径再匹配一次。Windows 上反斜
 | DSH 宿主 | 工具派发、审批服务；审批策略为 `never` 时 `decide()` 在提问前直接返回 `rejected`，没有审批能力时返回 `unavailable` |
 | 本插件 | 在门禁上判断命令是否危险，给出 `deny` / `ask` / `allow`；策略为 `never` 时不返回没人会回答的 `ask`，改为自己 `deny` 并说明原因 |
 | `.husky/` + commitlint | 用户在自己终端里提交时的强制校验 |
-| GitHub 分支保护 | 合并前必须 PR、必须 CI 通过、禁止直接 push、禁止强推与删除 |
+| GitHub 分支保护 | 可要求合并前必须 PR、必须 CI 通过，并禁止直接 push、强推与删除 |
 
 **插件管会话内，husky 管会话外。** 用户在**自己的终端**里 `git commit` 或 `git push --force`
 时，插件看不到——它只在 DSH 会话的工具调用路径上运行。这不是可以靠更多代码弥补的缺口，

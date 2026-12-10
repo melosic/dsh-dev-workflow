@@ -128,6 +128,11 @@ DSH 的启用单位是 profile，而 profile 是按机器存在的：插件装�
 动作，见 `docs/TRIGGERS.md`），后者的类型清单是 `commitCheck.types`、长度是
 `commitCheck.subjectMaxLength`，实际检查读的就是它们。
 
+**改动的粒度（一个提交直接推 `main`，还是一批改动合成一个 PR）也不在这里配。** 没有触发器
+盯「开 PR」这个动作，插件也不数一个 PR 里有多少 commit，所以它没有对应的字段，`ci:checks`
+也不检查。粒度靠流程文档和 PR 模板引导；把它做成硬拦截，只会让人为了一次版本号改动去开
+PR，正好是反效果。分支与 PR 的粒度规则写在 `CONTRIBUTING.md` 的「分支与 PR 粒度」一节。
+
 `COMMIT_TYPES` 为 `feat` / `fix` / `docs` / `style` / `refactor` / `perf` / `test` / `build` /
 `ci` / `chore` / `revert`，可在面板勾选。
 
@@ -221,6 +226,10 @@ DSH 的启用单位是 profile，而 profile 是按机器存在的：插件装�
 | `types` | `string[]` | 11 项 `COMMIT_TYPES` | 允许的提交类型 |
 | `requireScope` | `boolean` | `false` | `true` 时「缺 scope」从软警告升为硬错误 |
 | `subjectMaxLength` | `number` | `50` | 标题最长字符数，`min(1)` 且必须是整数 |
+
+这套检查对直推 `main` 的微改动同样生效：它挂在 `git commit` 上，与这次提交后面跟不跟一个
+PR 无关。`feat` 必须带 CHANGELOG 的规则（`rules.requireChangelogOnFeat`）也一样——所以
+直推的改动用 `fix:` / `chore:` / `docs:` 起头，别为了省事把一条 chore 写成 `feat`。
 
 ### 硬性错误与建议性警告
 

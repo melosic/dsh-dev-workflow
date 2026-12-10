@@ -58,6 +58,91 @@ pnpm typecheck && pnpm typecheck:tests && pnpm typecheck:client && pnpm lint && 
 
 版本号只有 `package.json` 一个来源，改版本走发版流程，见 [`docs/PUBLISHING.md`](docs/PUBLISHING.md)。
 
+## 分支与 PR 粒度
+
+改动分三档，按「回滚单位」和「有没有人需要看」来选，不按文件数选：
+
+| 档 | 典型改动 | 怎么落地 |
+|---|---|---|
+| 微改动 | 版本号、错别字、注释、单行修复、依赖小升级 | 直接 commit 到 `main`，不开分支、不开 PR |
+| 任务级 | 新增检查规则、重构模块、一批 bug 修复加兼容小功能 | 一条分支、多个 commit、**一个** PR，squash 合并 |
+| 紧急 / 不兼容 | 线上问题、带 `BREAKING CHANGE:` 的改动 | `hotfix/*` 单独 PR，squash 合并 |
+
+### 微改动：直推 `main`
+
+- 不开分支，不开 PR，提交后直接 `git push` 到 `main`。
+- 提交信息仍然是 Conventional Commits，用 `fix:` / `chore:` / `docs:`，subject 不超过
+  50 字符。
+- 每个 commit 自己就是一个回滚单位：出问题 `git revert <commit>` 单独撤，不动相邻提交。
+- 只走「改错了不用评审也能看出来」的改动。加了新行为、动了公共接口、改了逻辑，
+  一律走任务级——直推省下的不是时间，是没有人看过这件事。
+
+哪些算微改动：
+
+| 情况 | 例子 |
+|---|---|
+| 错别字、注释、README 小修、格式化、单行 bug 修复 | — |
+| 版本号与发布杂务 | `chore: bump version to 0.9.1`、补一条 CHANGELOG 条目 |
+| 依赖小升级 | 补丁版本、不涉及 API 变化 |
+| CI / 配置小修 | 改 workflow 超时、修 lint 配置、调整忽略文件 |
+| 生成物与锁文件 | 重新生成 lockfile、同步构建产物 |
+| 撤销一个明确的小提交 | `git revert <commit>` 后直接推 `main` |
+| 个人仓库的日常小提交 | 低风险、本来也不需要别人 review |
+
+有些情况改动虽小，**开了 PR 更好**：以后可能想查背景的（PR 里写两句为什么），
+或者涉及公共 API、行为变化、安全的（哪怕只有几行）。
+
+```bash
+# 微改动：改版本号，直接落到 main
+git switch main && git pull
+# 编辑 package.json 的 version
+git add package.json
+git commit -m "chore: bump version to 0.9.1"
+git push
+```
+
+### 任务级：一条分支、一个 PR
+
+- 从最新的 `main` 切分支，前缀见下一节。
+- 分支里可以有多个 commit，**最终只开一个 PR**。不要一个 commit 开一个 PR：评审要看的是
+  这个任务是否成立，不是逐条看你如何走到那里。
+- squash 合并，`main` 上只留一个任务提交。这个提交的信息取自 PR 标题，所以 PR 标题必须
+  是一条完整的 Conventional Commit，正文写清改了什么、为什么、怎么验证。
+- 回滚整个任务用 `git revert <squash-commit>`，一个提交撤掉一件事。
+- 版本号：这批里有兼容的新功能 → minor（`0.9.0` → `0.10.0`）；只有修复 → patch
+  （`0.9.0` → `0.9.1`）。
+
+```bash
+# 任务级：一条分支、多个 commit、一个 PR
+git switch main && git pull
+git switch -c feat/scope-whitelist
+# … 若干次提交 …
+git commit -m "feat(scope): read a whitelist of project folders"
+git push -u origin feat/scope-whitelist
+gh pr create --title "feat(scope): read a whitelist of project folders" \
+  --body-file .github/pull_request_template.md
+# 等 verify 通过
+gh pr merge --squash --delete-branch
+```
+
+### 紧急修复与不兼容改动
+
+- `hotfix/<短描述>` 从 `main` 切，单独 PR，squash 合并。
+- 不兼容改动在 type 后加 `!`，或写 `BREAKING CHANGE:` 脚注，版本升 major。
+- 0.x 阶段 MINOR 位也可以含破坏性变更，但仍要在 `CHANGELOG.md` 里标出 `BREAKING`。
+
+### 不在 `main` 上改写历史
+
+`main` 上已经推送的 commit 不 rebase、不 amend。发现写错了就追加一个新 commit：改写已推送的
+历史会让别人的分支与 `main` 失去共同祖先，而 `revert` 留下的是「这里错过一次、后来改回来了」，
+对读历史的人更有用。
+
+### 这一节不由插件强制
+
+插件不检查你开了几个 PR、有没有开分支——没有触发器盯「开 PR」这个动作，`ci:checks` 也不数。
+粒度是习惯，靠这份文档和 PR 模板引导。把「一个 commit 一个 PR」做成硬拦截，只会让微改动
+也去开 PR，正好是反效果。
+
 ## 分支命名
 
 从 `main` 切出，前缀按改动性质选：
@@ -75,7 +160,14 @@ pnpm typecheck && pnpm typecheck:tests && pnpm typecheck:client && pnpm lint && 
 
 名字里的其余部分用小写 kebab-case。前缀是约定，不是门禁：CI 不校验分支名。
 
-`main` 受保护：禁止直推，必须通过 PR 合并，且 `verify` 必须通过。分支保护对管理员同样生效。
+`main` 受保护：任务级改动必须通过 PR 合并，且 `verify` 必须通过。管理员可以绕过这条限制
+（*Do not allow bypassing the above settings* 未勾选），所以微改动直推才推得上去；其余协作者
+仍然只能走 PR。强推与删除分支对所有人都是禁止的。
+
+**换一个仓库要重新核对**：分支保护里若勾了 *Require a pull request before merging* 又勾了
+*Do not allow bypassing the above settings*，直推会被 GitHub 直接拒绝，连管理员也推不上去，
+上面那条规则就落不了地——要么在仓库设置里放行管理员直推，要么把微改动也当任务级走 PR。
+这是所有者的设置，不是 agent 该改的：`gh api` 改分支保护等于动没人让你动的共享配置。
 
 ## 提交信息
 
@@ -97,6 +189,8 @@ husky 的 `commit-msg` 钩子会跑 commitlint，格式不对提交直接失败�
 **原子提交是推荐，不是强制。** 一个提交只做一件事更好读，但不必为了拆而拆。
 
 ## PR 流程
+
+适用于任务级与紧急修复；微改动直推 `main`，不走这里。
 
 1. 从 `main` 切分支，按上面的前缀命名
 2. 提交前跑一遍本地循环（见「环境要求」）

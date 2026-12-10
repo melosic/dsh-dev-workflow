@@ -176,7 +176,9 @@ Those are the only versions, not a range: they are the ones this plugin has actu
 
 ## Contributing
 
-Contributions are welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+Contributions are welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) first. It states how much
+ceremony a change needs: a micro-change (version bump, typo, one-line fix) lands straight on
+`main`, while a task-sized change gets one branch and one squash-merged pull request.
 
 ## License
 

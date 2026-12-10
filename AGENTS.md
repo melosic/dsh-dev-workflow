@@ -22,11 +22,16 @@ dsh-dev-workflow 是 DSH 的开发工作流守门员与编排器插件。
 
 ## 关键约束
 
+- 改动分三档，细则只写在 [`CONTRIBUTING.md`](CONTRIBUTING.md) 的「分支与 PR 粒度」一节，
+  不在这里再抄一份：微改动（版本号、错别字、注释、单行修复、依赖小升级）直推 `main`；
+  任务级改动一条分支、多个 commit、**一个** squash 合并的 PR；紧急与不兼容改动走
+  `hotfix/*` 单独 PR。粒度是习惯，插件不检查。
 - 分支命名：`feature/*`、`fix/*`、`docs/*`、`hotfix/*`（GitHub Flow，清单与细则只写在
   [`CONTRIBUTING.md`](CONTRIBUTING.md) 的「分支命名」一节，不在这里再抄一份：这四条不是提交
   type 的子集，两份清单不同源，抄三遍就会有人去「统一」它们）。
 - 一个 PR 只做一件事；改动超过 500 行就拆，或在 PR 正文里写清「哪几块、从哪读起」。
   合并是 squash，分支上的多个关注点落进 `main` 时只剩一个提交、一条信息。
+- `main` 上已推送的 commit 不 rebase、不 amend，写错了追加新 commit，回滚用 `git revert`。
 - 提交信息：Conventional Commits，由 commitlint 在提交时校验。
 - 文档与代码同 PR 更新。
 - CHANGELOG 的 `[Unreleased]` 段常驻顶部。
