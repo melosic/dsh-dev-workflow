@@ -82,8 +82,26 @@ without it becoming the menu of five.
 
 ## Branch Model (GitHub Flow)
 
-- `main` is always releasable and is protected: no direct pushes, everything
-  lands through a pull request, and required checks must pass.
+- `main` is always releasable. How much ceremony a change needs depends on what it
+  is, not on how many lines it touches:
+
+  | Change                       | How it lands                                              |
+  | ---------------------------- | --------------------------------------------------------- |
+  | micro (version, typo, comment, one-line fix, small dep bump) | committed and pushed straight to `main`   |
+  | task (new rule, refactor, a batch of fixes plus a compatible feature) | one branch, many commits, **one** squash-merged pull request |
+  | urgent or breaking           | its own `hotfix/*` pull request, squash merged            |
+
+- **A micro-change is not a pull request.** Bumping a version or fixing a typo does
+  not need a reviewer to look at it, and opening one pull request per commit costs
+  more attention than the change is worth. Its commit is its own rollback unit:
+  `git revert <commit>` undoes that one and leaves its neighbours alone.
+- The test for "micro" is whether a mistake would be obvious without review. New
+  behaviour, a changed interface, or a changed decision is a task, however small
+  the diff. What lands in the micro bucket: typos and comments, version bumps and
+  release chores, patch-level dependency bumps that change no API, CI and config
+  tweaks, regenerated lockfiles, and reverting one clear small commit. A small change
+  worth reading the background on later — or touching a public API, behaviour, or
+  security — is better off with a pull request and two sentences of why.
 - Work happens on short-lived branches created from an up-to-date `main`:
 
   | Prefix      | Use                       |
@@ -93,6 +111,9 @@ without it becoming the menu of five.
   | `docs/*`    | documentation only        |
   | `hotfix/*`  | urgent fix against `main` |
 
+- A task branch may hold many commits, but it opens **one** pull request. A pull
+  request is a question about whether the task holds up, not a per-commit walk
+  through how you got there.
 - The four prefixes are their own list, **not** derived from the commit types. There
   is no `chore/*` or `ci/*` branch because a branch name never lands anywhere: squash
   merge discards it, while the type is what survives into `main`. Do not "unify" the two
@@ -104,6 +125,9 @@ without it becoming the menu of five.
   branch name — there is no configuration field for it either. Follow the rule
   because it tells a reader what the branch is for, not because a badly named
   branch will be blocked.
+- **Change granularity is a convention too.** Nothing counts commits per pull
+  request or checks whether a commit came with one. A repository that hard-blocks
+  small direct commits only teaches people to open ceremonial pull requests.
 - Keep a branch on one topic.
 - Stay current with `git merge main`, not `git rebase main`. Under squash merge a
   rebase rewrites the branch's own history, so a reviewer can no longer see what
@@ -117,10 +141,15 @@ without it becoming the menu of five.
 - Merging uses **squash merge**, so `main` keeps one commit per pull request and
   a linear history.
 - The squash commit that lands on `main` takes its message from the **pull
-  request title**, so the PR title must itself follow Conventional Commits.
+  request title**, so the PR title must itself follow Conventional Commits. Its body
+  says what changed, why, and how it was verified.
 - The commits on the branch are squashed away and never appear in `main`'s
   history. This is why the PR title matters more than any single commit on the
-  branch.
+  branch. Rolling back a whole task is `git revert <squash-commit>` — one commit,
+  one decision reversed.
+- Never rebase or amend a commit already pushed to `main`. Fix forward with a new
+  commit: rewriting published history costs everyone else their common ancestor,
+  while a revert leaves a readable record of what was wrong and what corrected it.
 - Delete the branch as soon as the pull request is merged, and have the
   repository owner turn on **Automatically delete head branches**
   (`delete_branch_on_merge`) so it needs no one to remember: squash merge
@@ -135,12 +164,19 @@ without it becoming the menu of five.
 This model assumes `main` is protected in the repository settings, not by
 convention. The rules it depends on:
 
-- Direct pushes are forbidden.
+- A pull request is required for task-sized and breaking changes, and its required
+  CI checks must pass.
 - Force pushes are forbidden.
 - Deletion is forbidden.
-- A pull request is required, and its required CI checks must pass.
 - The branch must be up to date with `main` before it can merge.
 - Every review conversation must be resolved.
+
+**Direct pushes are the one rule that has to match the granularity above.** If
+branch protection requires a pull request for every change, "push a micro-change
+straight to `main`" is not available in that repository — GitHub rejects it, admin
+or not. Either the protection allows it or micro-changes take the pull-request
+path too; saying both is a rule nobody can follow. Read the repository's actual
+protection before promising the shortcut.
 
 Whether an approving review is *also* required is a repository decision, not part
 of this model: a repository maintained by one person usually turns it off, since a
@@ -154,6 +190,8 @@ force.
 ### Hotfix Flow
 
 - Cut a `hotfix/*` branch from `main`, never from a feature branch.
+- Open its own pull request and squash merge it. A hotfix skips the queue, not the
+  record: the same one-commit-per-task history applies.
 - When the fix is done, merge it straight back into `main`. There is no
   `develop` or `release` branch in this model to route it through.
 - Write the hotfix's `CHANGELOG.md` entry into `[Unreleased]`; it ships with the

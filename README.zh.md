@@ -181,7 +181,8 @@ dev-workflow 已开启。规范以简短摘要常驻，细节按需读取。
 
 ## 贡献
 
-欢迎贡献——请先读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎贡献——请先读 [CONTRIBUTING.md](CONTRIBUTING.md)。里面写清一次改动需要多少流程：微改动
+（版本号、错别字、单行修复）直接落到 `main`，任务级改动则是一条分支、一个 squash 合并的 PR。
 
 ## 许可证
 
