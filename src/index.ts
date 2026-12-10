@@ -27,6 +27,8 @@ import { createCwdResolver, resolveCwd } from './cwd.js'
 import { createAudit } from './audit.js'
 import { applies } from './scope.js'
 import type { Scope } from './scope.js'
+import { createScopeRoute } from './scope-route.js'
+import type { ScopeFetchRoute } from './scope-route.js'
 
 /** Cordis plugin name. */
 export const name = 'dev-workflow'
@@ -79,6 +81,19 @@ interface SettingsPresentation {
    * @returns the disposer that withdraws the choice.
    */
   configure(page: { auto?: boolean }, owner: Fiber): () => void
+}
+
+/**
+ * The part of the `connection` service this plugin uses.
+ *
+ * Same reasoning as {@link SettingsPresentation}: no types ship with the host,
+ * so the one method needed is described here. Only owner peers reach an exact
+ * route, which is why the handler does no authentication of its own.
+ */
+interface ConnectionService {
+  readonly fetch: {
+    register(route: ScopeFetchRoute): () => Promise<void>
+  }
 }
 
 /**
@@ -494,6 +509,22 @@ export function createRuntime(ctx: Context, config: Config): Runtime {
       (child.get('settings') as SettingsPresentation).configure({ auto: false }, ctx.fiber),
     )
   })
+
+  // The panel's "mark this repository" button posts a folder the operator picked
+  // in the host dialog. Kept out of `releases` on purpose: `active` answers
+  // whether the working registrations are here, and a route that only writes a
+  // marker file is not one of them — it must also work while `mode` is off, when
+  // choosing which repositories the plugin will apply to matters most.
+  const connection: unknown = ctx.get('connection')
+  if (connection !== undefined && connection !== null) {
+    const service = connection as ConnectionService
+    ctx.effect(() => {
+      const release = service.fetch.register(createScopeRoute())
+      return () => {
+        void release()
+      }
+    })
+  }
 
   if (config.mode.get() === 'on') activate()
   ctx.logger.debug(

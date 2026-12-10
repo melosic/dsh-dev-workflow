@@ -29,6 +29,12 @@ window.__ModuleLoader__.load({
     const LOCALE = 'settings.devWorkflow'
     /** Slot the Settings navigation entry lives in. */
     const SLOT = 'settings.section'
+    /**
+     * Where the panel asks the Host to write the scope marker. Origin-absolute,
+     * not document-relative: the settings panel is a route of the same origin,
+     * and an absolute path keeps working if that route ever gains a segment.
+     */
+    const SCOPE_ROUTE = '/api/dev-workflow/scope'
 
     // Only the 14 `--dsw-alias-*` tokens the theme publishes are referenced;
     // the primitive package's other tokens stay undefined for a plugin, so
@@ -225,6 +231,11 @@ window.__ModuleLoader__.load({
       'advanced.versionPattern': 'Version pattern',
       'advanced.mirrors': 'Code \u2194 document mirrors',
       'advanced.auditPath': 'Audit log path',
+      'scope.mark': 'Choose a folder\u2026',
+      'scope.marking': 'Choosing\u2026',
+      'scope.marked': 'Marked {file}. That repository now takes the rules above.',
+      'scope.markHint':
+        'Writes .dsh/dev-workflow.yml at the root of the folder you pick, so only that repository is checked. Use it together with the scope setting above.',
     }
     const ZH = {
       nav: '开发工作流',
@@ -343,6 +354,11 @@ window.__ModuleLoader__.load({
       'advanced.versionPattern': '版本号正则',
       'advanced.mirrors': '代码 ↔ 文档映射',
       'advanced.auditPath': '审计日志路径',
+      'scope.mark': '选择文件夹…',
+      'scope.marking': '正在选择…',
+      'scope.marked': '已标记 {file}。该仓库从此适用上面的规则。',
+      'scope.markHint':
+        '在你选的文件夹根目录写入 .dsh/dev-workflow.yml，这样只检查那一个仓库。要和上面的作用范围设置一起用。',
     }
 
     // One entry per control the page renders. `path` is the same path the Host
@@ -977,6 +993,56 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * The one action that writes outside the settings document: ask the Host for
+     * a folder, then let it put the scope marker there.
+     *
+     * The dialog itself belongs to the Host — `pickDirectory` opens the native
+     * chooser and returns the absolute path, or `null` when the operator backs
+     * out. The write goes to a route the Host half registers; the panel never
+     * touches the filesystem, because it cannot.
+     */
+    class ScopeAction {
+      constructor(workspace, mark) {
+        this.workspace = workspace
+        this.mark = mark
+        this.state = { picking: false, file: null, error: null }
+        this.listeners = new Set()
+      }
+      getSnapshot() {
+        return this.state
+      }
+      subscribe(listener) {
+        this.listeners.add(listener)
+        return () => {
+          this.listeners.delete(listener)
+        }
+      }
+      update(patch) {
+        this.state = { ...this.state, ...patch }
+        for (const listener of this.listeners) listener()
+      }
+      async choose() {
+        if (this.state.picking) return
+        this.update({ picking: true, file: null, error: null })
+        try {
+          const folder = await this.workspace.pickDirectory()
+          // Cancelling is not a failure: the operator closed the dialog.
+          if (folder === null) return
+          const result = await this.mark(folder)
+          if (result.ok !== true) {
+            this.update({ error: result.message || 'failed' })
+            return
+          }
+          this.update({ file: result.file })
+        } catch (error) {
+          this.update({ error: error instanceof Error ? error.message : String(error) })
+        } finally {
+          this.update({ picking: false })
+        }
+      }
+    }
+
     function Switch({ checked, onChange, label, disabled }) {
       return h(
         'button',
@@ -1316,7 +1382,58 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Section({ useForm, useDocument, t, openDocument, documentAvailable, actions }) {
+    /**
+     * The button under the scope control.
+     *
+     * `scope` is choosing a repository and `marked` is a repository's property,
+     * so this sits next to the setting that reads the same marker instead of in
+     * the footer, whose three buttons are about the draft.
+     * @param props - `useScope` for the state, `markScope` to start a choice.
+     * @returns the row, or `null` when this Host cannot open a directory dialog.
+     */
+    function ScopeMark({ useScope, markScope, scopeAvailable, t }) {
+      if (!scopeAvailable) return null
+      const state = useScope((snapshot) => snapshot)
+      return h(
+        'div',
+        { className: 'dsw-dev-workflow-fieldBody' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsw-dev-workflow-button',
+            disabled: state.picking,
+            onClick: () => {
+              markScope()
+            },
+          },
+          state.picking ? t('scope.marking') : t('scope.mark'),
+        ),
+        state.error === null
+          ? null
+          : h('p', { className: 'dsw-dev-workflow-invalid' }, state.error),
+        state.file === null
+          ? null
+          : h(
+              'p',
+              { className: 'dsw-dev-workflow-note', 'data-tone': 'success', role: 'status' },
+              t('scope.marked', { file: state.file }),
+            ),
+        h('p', { className: 'dsw-dev-workflow-hint' }, t('scope.markHint')),
+      )
+    }
+
+    function Section({
+      useForm,
+      useDocument,
+      useScope,
+      t,
+      openDocument,
+      documentAvailable,
+      scopeAvailable,
+      markScope,
+      actions,
+    }) {
       const form = useForm((snapshot) => snapshot)
       const document = useDocument((snapshot) => snapshot)
       const [open, setOpen] = useState(() => {
@@ -1367,9 +1484,23 @@ window.__ModuleLoader__.load({
             },
             group.key === 'advanced'
               ? h(Advanced, { form, document, t, openDocument, documentAvailable })
-              : FIELDS.filter((spec) => spec.group === group.key).map((spec) =>
-                  h(Field, { key: keyOf(spec.path), spec, form, actions, t }),
-                ),
+              : FIELDS.filter((spec) => spec.group === group.key).flatMap((spec) => {
+                  const nodes = [h(Field, { key: keyOf(spec.path), spec, form, actions, t })]
+                  // The marker is what `marked` reads, so the button that writes
+                  // it belongs directly under the control that names the choice.
+                  if (spec.path[0] === 'scope') {
+                    nodes.push(
+                      h(ScopeMark, {
+                        key: 'scope-mark',
+                        useScope,
+                        markScope,
+                        scopeAvailable,
+                        t,
+                      }),
+                    )
+                  }
+                  return nodes
+                }),
           ),
         ),
         h(
@@ -1453,6 +1584,35 @@ window.__ModuleLoader__.load({
       )
       const form = new DraftForm(ctx.configForms.get(NAMESPACE))
       const document = new DocumentAction(ctx.remote.settings)
+      // `directoryPicker` and the route both answer through the Host, and both
+      // are absent in a plain browser profile: the picker needs an OS dialog,
+      // the route needs a Host half that registered it. Absence is not an error
+      // — the button simply is not offered.
+      // The directory dialog has two carriers. In the desktop app the renderer
+      // gets `__DSH_DIRECTORY_PICKER__`, which is the only one allowed to open a
+      // native dialog there; everywhere else the Remote endpoint does it. The
+      // official directory flows read the same global for the same reason, so
+      // this is the established way to ask, not a private hook.
+      const desktop = globalThis.__DSH_DIRECTORY_PICKER__
+      const picker = ctx.remote.directoryPicker
+      const scope = new ScopeAction(
+        {
+          pickDirectory: async () => {
+            if (desktop !== undefined) return desktop.pick()
+            const result = await picker.pick()
+            if (result.ok !== true) throw new Error(result.error.message)
+            return result.value
+          },
+        },
+        async (folder) => {
+          const response = await fetch(SCOPE_ROUTE, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path: folder }),
+          })
+          return await response.json()
+        },
+      )
       ctx.effect(
         () => () => {
           form.dispose()
@@ -1467,12 +1627,17 @@ window.__ModuleLoader__.load({
       // reach the instance. The actions therefore ride the face as ordinary
       // props, the way the official settings pages do it.
       const face = () => ({
-        hooks: { form, document },
+        hooks: { form, document, scope },
         actions: form.actions(),
         openDocument: () => {
           void document.open()
         },
+        markScope: () => {
+          void scope.choose()
+        },
         documentAvailable: ctx.remote.$host.isLoopback === true,
+        scopeAvailable:
+          ctx.remote.$host.isLoopback === true && picker !== undefined && picker !== null,
       })
       ctx.effect(
         () =>
