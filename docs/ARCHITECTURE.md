@@ -37,6 +37,7 @@ src/
 ├── index.ts                  插件入口：构造 Runtime，注册/注销全部资源
 ├── config.ts                 Schemastery 配置面（唯一声明处，每个字段带默认值）
 ├── scope.ts                  这个仓库要不要规则（`scope: marked` 时读标记文件）
+├── scope-route.ts            设置面板选好的文件夹 → 写标记文件（只对 owner 开放的 POST 路由）
 ├── i18n.ts                   locale 解析 + 字典读写 + t()
 ├── state.ts                  会话内去重状态与守卫命中计数（纯内存）
 ├── cwd.ts                    会话当前目录（header 只记起点，`cd` 之后要问服务）
