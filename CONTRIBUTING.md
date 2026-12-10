@@ -160,12 +160,14 @@ gh pr merge --squash --delete-branch
 
 名字里的其余部分用小写 kebab-case。前缀是约定，不是门禁：CI 不校验分支名。
 
-`main` 受保护：任务级改动必须通过 PR 合并，且 `verify` 必须通过。分支保护对管理员同样生效。
+`main` 受保护：任务级改动必须通过 PR 合并，且 `verify` 必须通过。管理员可以绕过这条限制
+（*Do not allow bypassing the above settings* 未勾选），所以微改动直推才推得上去；其余协作者
+仍然只能走 PR。强推与删除分支对所有人都是禁止的。
 
-**「微改动直推 `main`」要仓库设置配合**：分支保护里若勾了 *Require a pull request before
-merging*（本仓库当前就是），直推会被 GitHub 直接拒绝，连管理员也推不上去。要让上面那条规则
-真正可用，得在仓库设置里放行直推——或者把微改动也当任务级走 PR。这是所有者的设置，不是
-agent 该改的：`gh api` 改分支保护等于动没人让你动的共享配置。
+**换一个仓库要重新核对**：分支保护里若勾了 *Require a pull request before merging* 又勾了
+*Do not allow bypassing the above settings*，直推会被 GitHub 直接拒绝，连管理员也推不上去，
+上面那条规则就落不了地——要么在仓库设置里放行管理员直推，要么把微改动也当任务级走 PR。
+这是所有者的设置，不是 agent 该改的：`gh api` 改分支保护等于动没人让你动的共享配置。
 
 ## 提交信息
 
