@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 // A profile is per machine, so a plugin mounted in one applies to every working
@@ -55,6 +55,32 @@ export function projectRoot(cwd: string): string {
   }
   roots.set(start, found)
   return found
+}
+
+/**
+ * Opt a repository in, and answer with the file that now exists.
+ *
+ * Kept beside {@link marked} on purpose: the question "is this repository in"
+ * and the act of putting it in are the same fact, and the two callers — the
+ * `/dev-workflow mark` command and the settings panel — must not grow separate
+ * copies of where the file goes or what it says. The text is a comment so the
+ * file explains itself to whoever finds it in `git status`.
+ * @param cwd - any directory inside the repository.
+ * @returns the absolute path of the marker.
+ */
+export function writeMarker(cwd: string): string {
+  const file = join(projectRoot(cwd), SCOPE_MARKER)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(
+    file,
+    [
+      '# Presence of this file opts the repository into the dsh-dev-workflow guard',
+      '# when its `scope` is `marked`. The contents are never read — delete the file',
+      '# (or run /dev-workflow unmark) to opt the repository back out.',
+      '',
+    ].join('\n'),
+  )
+  return file
 }
 
 /**

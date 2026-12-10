@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Config } from '../config.js'
 import type { CwdResolver } from '../cwd.js'
 import { resolveCwd } from '../cwd.js'
@@ -9,7 +9,7 @@ import type { WorkflowState } from '../state.js'
 import { renderCheck } from '../tools/result.js'
 import { listChangedFiles, listExistingFiles } from '../tools/check-doc-sync.js'
 import { evaluate, summarize } from '../checks.js'
-import { SCOPE_MARKER, marked, projectRoot } from '../scope.js'
+import { SCOPE_MARKER, marked, projectRoot, writeMarker } from '../scope.js'
 import type { Scope } from '../scope.js'
 
 // `/dev-workflow` — the manual half of the plugin. A human command runs without
@@ -209,32 +209,6 @@ function statusLines(options: DevWorkflowCommandOptions, cwd: string): string[] 
       : t('audit.disabled'),
   )
   return lines
-}
-
-/**
- * Write the opt-in marker into a repository.
- *
- * The marker is presence-only, which is what makes it safe to generate: there is
- * nothing in it to get wrong. The text it is created with is a comment, so the
- * file explains itself to whoever finds it in `git status` — a marker is a
- * tracked file that shows up in every clone, and one that says why it exists
- * saves the next reader a search through the docs.
- * @param cwd - a working directory inside the repository.
- * @returns the absolute path of the marker.
- */
-function writeMarker(cwd: string): string {
-  const file = join(projectRoot(cwd), SCOPE_MARKER)
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(
-    file,
-    [
-      '# Presence of this file opts the repository into the dsh-dev-workflow guard',
-      '# when its `scope` is `marked`. The contents are never read — delete the file',
-      '# (or run /dev-workflow unmark) to opt the repository back out.',
-      '',
-    ].join('\n'),
-  )
-  return file
 }
 
 /**

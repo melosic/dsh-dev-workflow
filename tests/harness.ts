@@ -721,7 +721,11 @@ export interface LoadedPanel {
   readonly description: PanelDescription
   readonly section: PanelSection
   readonly injected: {
-    readonly hooks: { readonly form: unknown; readonly document: unknown }
+    readonly hooks: {
+      readonly form: unknown
+      readonly document: unknown
+      readonly scope: { getSnapshot(): unknown }
+    }
     readonly actions: {
       readonly edit: (path: readonly string[], value: unknown) => void
       readonly clear: (path: readonly string[]) => void
@@ -731,6 +735,8 @@ export interface LoadedPanel {
     }
     readonly openDocument: () => void
     readonly documentAvailable: boolean
+    readonly markScope: () => void
+    readonly scopeAvailable: boolean
   }
   /** The namespaces the panel asked the settings service for. */
   readonly namespaces: string[]
@@ -807,13 +813,20 @@ export function renderSection(panel: LoadedPanel): RenderedNode {
     )
   }
   const component = panel.section.component as (props: Record<string, unknown>) => RenderedNode
+  // The Host turns every `hooks` member into a `use<Name>` selector prop, so the
+  // stub does the same instead of naming the two it happens to know about: a
+  // component that reads a third source would otherwise crash here for a reason
+  // that has nothing to do with the behaviour under test.
+  const selectors: Record<string, unknown> = {}
+  for (const [name, source] of Object.entries(panel.injected.hooks ?? {})) {
+    const prop = `use${name.charAt(0).toUpperCase()}${name.slice(1)}`
+    selectors[prop] = (selector: (snapshot: unknown) => unknown) =>
+      selector((source as { getSnapshot(): unknown }).getSnapshot())
+  }
   return component({
     ...panel.injected,
+    ...selectors,
     t,
-    useForm: (selector: (snapshot: unknown) => unknown) =>
-      selector((panel.injected.hooks.form as { getSnapshot(): unknown }).getSnapshot()),
-    useDocument: (selector: (snapshot: unknown) => unknown) =>
-      selector((panel.injected.hooks.document as { getSnapshot(): unknown }).getSnapshot()),
   })
 }
 
@@ -849,9 +862,15 @@ let registration:
  * `window.__ModuleLoader__`, with a `require` that answers the baseline
  * externals, then run its `apply` against a stub client context.
  * @param scope - the controller the panel should stage its edits on.
+ * @param options - `pickDirectory` supplies the Host's folder dialog; omitting it
+ * leaves the profile without one, which is what a plain browser profile looks
+ * like and is why the mark button is then absent.
  * @returns the section the panel registered and its injected props.
  */
-export async function loadPanel(scope: FormScope): Promise<LoadedPanel> {
+export async function loadPanel(
+  scope: FormScope,
+  options: { pickDirectory?: () => Promise<string | null> } = {},
+): Promise<LoadedPanel> {
   if (registration === undefined) {
     const loaded: (typeof registration)[] = []
     const globals = globalThis as { window?: unknown }
@@ -913,7 +932,28 @@ export async function loadPanel(scope: FormScope): Promise<LoadedPanel> {
       whileServed: (_namespaces: readonly string[], register: () => () => void) =>
         register() ?? (() => undefined),
     },
-    remote: { $host: { isLoopback: true }, settings: scope },
+    remote: {
+      $host: { isLoopback: true },
+      settings: scope,
+      // The panel asks for the folder through the same Remote the official
+      // directory flows use, so the stub answers in that shape.
+      ...(options.pickDirectory === undefined
+        ? {}
+        : {
+            directoryPicker: {
+              pick: async () => {
+                try {
+                  return { ok: true, value: await options.pickDirectory!() }
+                } catch (error) {
+                  return {
+                    ok: false,
+                    error: { message: error instanceof Error ? error.message : String(error) },
+                  }
+                }
+              },
+            },
+          }),
+    },
     slots: {
       inject: (_owner: string, register: () => () => void) => register() ?? (() => undefined),
       register: (options: PanelSection['options'], component: unknown) => {
