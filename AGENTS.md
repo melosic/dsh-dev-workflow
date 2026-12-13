@@ -35,12 +35,13 @@ dsh-dev-workflow 是 DSH 的开发工作流守门员与编排器插件。
 - 提交信息：Conventional Commits，由 commitlint 在提交时校验。
 - 文档与代码同 PR 更新。
 - CHANGELOG 的 `[Unreleased]` 段常驻顶部。
-- 成对文件同改（`ci:checks` 强制）：`README.md` → `README.zh.md`；`locale/en.json` →
-  `locale/zh.json`（DSH 约定目录为单数 `locale/`，短语言 id）；
-  `skills/dsh-dev-workflow/SKILL.md` → `SKILL.zh.md`。
+- 成对文件同改（`ci:checks` 强制）：`README.md`（中文，默认版）→ `README.en.md`；
+  `locale/en.json` → `locale/zh.json`（DSH 约定目录为单数 `locale/`，短语言 id）。
+- 规范以中文版 `skills/dsh-dev-workflow/SKILL.zh.md` 为准；英文版 `SKILL.md` 是参考
+  译本，发版时集中更新，不要求与中文版同 PR 修改。
 - 「同步」指结构与关键事实一致，不是逐字对译：章节数量与层级顺序一致，数字、命令、路径、
-  默认值说同一件事。有意保留的差异要在 PR 正文里写明。机器能验的只有成对同改、locale 键对齐、
-  SKILL 标题形状；两种语言说的是不是同一件事，是 review 的活。
+  默认值说同一件事。有意保留的差异要在 PR 正文里写明。机器能验的只有成对同改与 locale
+  键对齐；两种语言说的是不是同一件事，是 review 的活。
 - 代码注释用英文；用户可见文本一律走 `t()`，不得硬编码。
 - 敏感文件不得读取，密钥不得硬编码。
 - 包为 ESM-only：`"type": "module"`，源码必须使用 ESM 语法。
@@ -63,7 +64,7 @@ pnpm test:watch     # Vitest 监听模式
 ## 详细规范入口
 
 - 文档索引：`docs/README.md`
-- 完整工作流规范：`skills/dsh-dev-workflow/SKILL.md`（英文）/ `skills/dsh-dev-workflow/SKILL.zh.md`（中文）
+- 完整工作流规范：`skills/dsh-dev-workflow/SKILL.zh.md`（中文，为准版）/ `skills/dsh-dev-workflow/SKILL.md`（英文，参考译本）
 - 架构说明：`docs/ARCHITECTURE.md`
 - 开发指引：`docs/DEVELOPMENT.md`
 - 配置参考：`docs/CONFIGURATION.md`

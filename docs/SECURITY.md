@@ -323,7 +323,7 @@ shell 那一层则恢复了一部分：`sudo` / `env` / `npx` 这类**裸包装�
 `pnpm pack --dry-run` 或 `npm pack --dry-run` 的实际输出为准）：
 
 ```
-lib/  client.js  skills/  locale/  cordis.patch.yml  README.md  README.zh.md  CHANGELOG.md  LICENSE
+lib/  client.js  skills/  locale/  cordis.patch.yml  README.md  README.en.md  CHANGELOG.md  LICENSE
 ```
 
 据此可以给出三条可验证的结论：

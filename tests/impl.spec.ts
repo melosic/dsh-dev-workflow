@@ -257,13 +257,13 @@ describe('src/tools/check-doc-sync.ts', () => {
     expect(outcome.errors).toEqual([
       t('tool.check_doc_sync.error.mirror', {
         changed: 'README.md',
-        missing: 'README.zh.md',
+        missing: 'README.en.md',
       }),
     ])
   })
 
   it('does not demand a half the project has never had', () => {
-    // The first commit of a new repository stages README.md alone. README.zh.md
+    // The first commit of a new repository stages README.md alone. README.en.md
     // was never written here, so it was not left behind — it does not exist.
     const outcome = checkDocSync({ files: ['README.md'], existing: ['README.md'] }, config, t)
     expect(outcome.ok).toBe(true)
@@ -272,7 +272,7 @@ describe('src/tools/check-doc-sync.ts', () => {
 
   it('still blocks a half the project does keep', () => {
     const outcome = checkDocSync(
-      { files: ['README.md'], existing: ['README.md', 'README.zh.md'] },
+      { files: ['README.md'], existing: ['README.md', 'README.en.md'] },
       config,
       t,
     )
@@ -285,7 +285,7 @@ describe('src/tools/check-doc-sync.ts', () => {
   })
 
   it('accepts a pair that changed together', () => {
-    const outcome = checkDocSync({ files: ['README.md', 'README.zh.md'] }, config, t)
+    const outcome = checkDocSync({ files: ['README.md', 'README.en.md'] }, config, t)
     expect(outcome.ok).toBe(true)
     expect(outcome.errors).toEqual([])
   })
@@ -347,10 +347,10 @@ describe('src/tools/check-doc-sync.ts', () => {
   it('reads the whole tree when the caller cannot list it', async () => {
     const git = {
       cwd: process.cwd(),
-      run: async () => ({ ok: true as const, stdout: 'README.md\0README.zh.md\0README.md\0' }),
+      run: async () => ({ ok: true as const, stdout: 'README.md\0README.en.md\0README.md\0' }),
       locate: async () => ({ ok: true as const, path: 'git' }),
     }
-    expect(await listExistingFiles(git)).toEqual(['README.md', 'README.zh.md'])
+    expect(await listExistingFiles(git)).toEqual(['README.md', 'README.en.md'])
   })
 
   it('does not read an unreadable tree as an empty one', async () => {

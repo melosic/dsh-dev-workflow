@@ -9,8 +9,8 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [../README.md](../README.md) | 项目简介、功能特性、**环境要求**、安装与快速开始（英文） |
-| [../README.zh.md](../README.zh.md) | 同上（中文） |
+| [../README.md](../README.md) | 项目简介、功能特性、**环境要求**、安装与快速开始（中文，默认版） |
+| [../README.en.md](../README.en.md) | 同上（英文） |
 | [CONFIGURATION.md](CONFIGURATION.md) | 每一个配置字段、默认值，以及**为什么是这个默认值** |
 | [TOOLS.md](TOOLS.md) | 两个工具与 `/dev-workflow` 命令的合同：名字、参数、返回、执行的每条规则 |
 | [TRIGGERS.md](TRIGGERS.md) | 插件什么时候自动介入、识别什么，以及识别的真实边界 |
@@ -50,8 +50,8 @@
 
 ## 完整工作流规范
 
-[../skills/dsh-dev-workflow/SKILL.md](../skills/dsh-dev-workflow/SKILL.md)（英文）/
-[../skills/dsh-dev-workflow/SKILL.zh.md](../skills/dsh-dev-workflow/SKILL.zh.md)（中文）
+[../skills/dsh-dev-workflow/SKILL.zh.md](../skills/dsh-dev-workflow/SKILL.zh.md)（中文，为准版）/
+[../skills/dsh-dev-workflow/SKILL.md](../skills/dsh-dev-workflow/SKILL.md)（英文，参考译本）
 是本插件分发的规范全文——分支模型、提交信息、原子提交、PR 与质量门禁、文档同步、
 版本发布、CHANGELOG 维护、安全操作、自动触发时机。它与本目录的关系是：
 
@@ -59,7 +59,7 @@
 - **`docs/` 是这个仓库自己的工程文档**，面向本仓库的贡献者，不随包发布
   （`package.json` 的 `files` 白名单里没有 `docs/`）。
 
-两份 SKILL 的章节数量与顺序由 `pnpm ci:checks` 强制一致。
+英文版是参考译本，发版时集中更新，不要求与中文版同 PR 修改。
 
 ## 文档的写作约定
 
@@ -70,5 +70,5 @@
 - 描述**当前 `main` 的状态**，不写「计划中」的功能。未实现的东西不是文档，是愿望。
 - 改了行为就同 PR 改文档。`check_doc_sync` 会在代码变更没带上文档或 CHANGELOG 条目时给出警告
   （CHANGELOG 那条只在仓库本来就留 CHANGELOG 时才提），
-  成对文件（README 双语、locale 双语、SKILL 双语）只改一半时则是**阻塞性错误**；
+  成对文件（README 双语、locale 双语）只改一半时则是**阻塞性错误**；
   翻译正确性与「文档是否说清楚了」是人工审查项，CI 不替你判断。

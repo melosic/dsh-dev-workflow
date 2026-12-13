@@ -218,18 +218,19 @@ PR 模板有七个**不能改名、不能降级、不能删空**的标题：
 
 | 改了 | 必须同时改 |
 |---|---|
-| `README.md` | `README.zh.md` |
+| `README.md`（中文，默认版） | `README.en.md` |
 | `locale/en.json` | `locale/zh.json` |
-| `skills/dsh-dev-workflow/SKILL.md` | `SKILL.zh.md` |
 
-只改一边，`ci:checks` 直接失败。新增的文档要登记到 [`docs/README.md`](docs/README.md)，否则它不会被任何人找到。
+只改一边，`ci:checks` 直接失败。规范以中文版
+`skills/dsh-dev-workflow/SKILL.zh.md` 为准，英文版 `SKILL.md` 是参考译本，
+发版时集中更新，不要求同 PR 修改。新增的文档要登记到 [`docs/README.md`](docs/README.md)，否则它不会被任何人找到。
 
 **「同步」的标准是结构与关键事实一致，不是逐字对译。** 章节数量与层级顺序要一致；数字、
 命令、路径、默认值要在两种语言里说同一件事；翻译可以有自己的行文。有意保留的差异（某个
 只在一种语言里存在的例子、某段在中文里更长的解释）在 PR 正文里写明即可，不需要为了对称
 硬凑一句。
 
-机器验的只有三件：成对同改、locale 键对齐、SKILL 标题形状。剩下的是 review 的活——
+机器验的只有两件：成对同改、locale 键对齐。剩下的是 review 的活——
 「这条中文和这条英文说的是同一件事吗」和「这条译文读起来像不像机翻」一样，只能人看。
 
 `CHANGELOG.md` 的 `[Unreleased]` 段常驻顶部。用户能感知的改动记一条，写清「改了什么」和「为什么」。

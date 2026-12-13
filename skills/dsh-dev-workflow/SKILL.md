@@ -8,6 +8,11 @@ description: >
 
 # dsh-dev-workflow
 
+> **Reference translation.** The Chinese version, `SKILL.zh.md`, is the
+> authoritative text of this specification. This English translation is
+> updated at release time and corresponds to the v0.9.0 specification; where
+> the two differ, the Chinese version prevails.
+
 This file is the default specification the plugin ships to everyone who installs
 it. It is read on demand — nothing below is resident context.
 

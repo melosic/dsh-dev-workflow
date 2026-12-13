@@ -1,7 +1,7 @@
 # dsh-dev-workflow
 
 <p align="center">
-  <a href="README.zh.md">中文</a> | <strong>English</strong>
+  <strong>中文</strong> | <a href="README.en.md">English</a>
 </p>
 
 <p align="center">
@@ -10,176 +10,115 @@
   <a href="https://github.com/Melosic/dsh-dev-workflow/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Melosic/dsh-dev-workflow/ci.yml?style=flat-square&label=CI" alt="CI"></a>
 </p>
 
-<p align="center"><strong>A conventions gate for <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> (dsh)</strong></p>
-
-<p align="center"><sub>check the commit message before it commits · the PR description before it opens · the version before it releases · ask before a command that cannot be undone · 200–250 tokens resident</sub></p>
+<p align="center"><strong>给 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a>（dsh）的开发工作流规范与检查插件</strong></p>
 
 <p align="center"><code>dsh plugin --profile web add @melosic/dsh-dev-workflow</code></p>
 
 ---
 
-If your `git commit`, `gh pr create` and `git tag` are run by an agent, these checks are for you. The rest of this file covers only when it speaks up, and why.
+这个插件做两件事：先给智能体一套现成的开发工作方式，再在关键节点检查它有没有照做。
 
-## Why
+## 规范
 
-Every project writes some conventions down — how a commit message is shaped, which sections a PR carries, how a version is chosen. They usually live in `AGENTS.md`, `CONTRIBUTING.md` and a document or two.
+插件随包分发一份完整的开发工作流规范（[SKILL.zh.md](skills/dsh-dev-workflow/SKILL.zh.md)，中文版为准，英文版为参考译本），内容包括分支模型、提交信息、原子提交、Pull Request 流程、文档同步、版本发布与安全操作。
 
-Text does not enforce itself. Reading a rule and following it are two different things: the guide says the subject stays under 50 characters and the agent still writes 62. This plugin turns the parts a machine can check into checks that run — at commit, pull request and release time — and stops to ask before anything irreversible.
+仓库没有自己的规则时，智能体直接按这份规范工作。仓库已有 `AGENTS.md`、贡献指南等规则时，以仓库的规则为准，规范只作兜底。
 
-What it saves is rework:
+规范全文不在每轮对话中注入。常驻上下文的只有一行技能目录和两个工具定义，合计约 200–250 token；规范在需要时才被读取。
 
-- a commit rejected by CI, then amended;
-- a PR sent back for a missing section, then rewritten;
-- a release discovered to disagree with `package.json`.
+## 检查与守卫
 
-It only touches three kinds of action: the ones awkward to change once committed, seen by others once pushed, and gone once run.
+规范中可机械验证的部分，由插件在动作发生时自动检查；危险或对外可见的动作，会先停下来取得确认。
 
-Two words recur below:
-
-- **Triggers** check the work against the project's rules at commit, pull request and release time.
-- **Guards** stop before a command or a file operation runs.
-
-## When it speaks
-
-| You are | It does |
+| 智能体在做什么 | 插件做什么 |
 | --- | --- |
-| `git commit` | Checks the message format, whether a `feat` added a CHANGELOG entry, and whether docs moved with the code |
-| `gh pr create` | Checks the description for the sections the template asks for, unticked checklist items, and a linked issue |
-| `git tag` / `npm publish` | Checks the version is semver, that tag and `package.json` agree, and that the changelog has the section |
-| `git reset --hard`, `rm -rf`, `git push --force` | Stops and asks first |
-| Reading `.env`, a real secret in the arguments | Refuses — no per-call approval |
+| `git commit` | 检查提交信息格式；`feat` 提交是否补了 CHANGELOG；文档是否随代码更新 |
+| `gh pr create` | 检查描述是否包含模板要求的段落、清单是否完成、是否关联 Issue |
+| `git tag` / `npm publish` | 检查版本号格式、标签与 `package.json` 是否一致、CHANGELOG 是否有对应段落 |
+| `git reset --hard`、`rm -rf`、`git push --force` 等 | 暂停并询问，确认后才执行 |
+| 读取 `.env`、私钥等敏感文件，或参数中带真实密钥 | 拒绝，不提供逐次放行 |
 
-The rest of the time it says nothing.
+其余时候插件保持安静，不介入正常开发。拦截时给出原因和更安全的替代做法，例如：
 
-What it says when it stops you is one line of why, plus the safer alternative:
+> **force push 会重写远端历史，可能丢弃他人的提交。**
+> 建议改用 `--force-with-lease`：它会拒绝覆盖尚未拉取的提交。
 
-> **A force push rewrites remote history and can discard other people's commits.**
-> Prefer `--force-with-lease`: it refuses to overwrite commits you have not seen.
+守卫共五道：命令、git、对外动作三道默认为“询问”；敏感文件与凭据两道默认为“拒绝”。每道守卫的判定范围、默认值与已知边界见 [docs/SECURITY.md](docs/SECURITY.md)。
 
-## How it works
+## 安装、更新与卸载
 
-The plugin hangs off DSH's tool-execution chain. Before the agent runs a command or writes a file, it looks once:
+### 在界面中安装
 
-![How dsh-dev-workflow works](https://raw.githubusercontent.com/Melosic/dsh-dev-workflow/main/docs/assets/how-it-works.png)
-
-One layer judges "is this within the rules" — commit messages, PR descriptions, version numbers. The other judges "can this be undone" — lost work, rewritten history, things others will see. When both fire, there is one prompt showing both sets of reasons, never two questions in a row.
-
-The full spec is not on this path either: it stays resident as one summary line and is read only when needed, which is why the resident cost is 200–250 tokens.
-
-## The five guards
-
-| Guard | Blocks | Default |
-| --- | --- | --- |
-| Command | `rm -rf /`, `mkfs`, `dd of=/dev/sda` — irreversible | ask |
-| git | `reset --hard`, `clean -f`, `push --force`, branch deletion, `--no-verify`, `git restore .` | ask |
-| Outward | `push`, `tag`, `gh pr create`, `gh issue create`, `npm publish` — others will see it | ask |
-| Sensitive files | `.env`, `*.pem`, private keys, the `credentials` file and directory | deny |
-| Credentials | A real secret in the command arguments | deny, unless the line only reads |
-
-The first three ask rather than refuse: most of these actions are legitimate, they are just worth one confirmation. The last two refuse — reading a private key has no "fine once you confirm it" case, and printing the path in an approval dialog is itself a second leak, so there is no per-call approval. The false positives are already excluded: sample files such as `.env.example` do not count, and neither does `grep -rn "credentials" .` — the check that tells you whether a secret is in the tree, because a search expression is not a path. To make one file readable, drop it from `fileGuard.noRead` or turn that guard off.
-
-The credential guard has one exception, and it is a judgement rather than a setting: a command line whose every program only reads — `grep`, `rg`, `sed -n 's/…/…/p'`, `git log -S` — is let through and recorded as a hit. The value is already in the argument the model just wrote, so refusing the search removes nothing and stops nothing; it only hides the leak from whoever is looking for it. One program on the line that could write or send puts the refusal back. The judgement is about what the line will actually run, not what it is named: `sed -i` writes the file back, `sed -f` reads a script that is not on the line, the `e` flag (`s/a/b/e`) runs the replacement, and `$(…)` / `<(…)` can hold a second program inside what looks like one word. None of those counts as reading.
-
-In a session with approvals turned off, "ask" becomes a refusal, and the prompt says how to get past it.
-
-## Install, update, uninstall
-
-### From the window
-
-`Plugins` (top left) → `Add plugin` (top right of the page) → paste the package name → `Install`:
+`Plugins`（左上角）→ `Add plugin`（页面右上角）→ 粘贴包名 → `Install`：
 
 ```
 @melosic/dsh-dev-workflow
 ```
 
-![The Add plugin dialog with @melosic/dsh-dev-workflow filled in](https://raw.githubusercontent.com/Melosic/dsh-dev-workflow/main/docs/assets/install-dialog.png)
+![添加插件对话框](https://raw.githubusercontent.com/Melosic/dsh-dev-workflow/main/docs/assets/install-dialog.png)
 
-Then check the plugin list to confirm it is enabled.
+安装后在插件列表中确认其处于启用状态。对话框中的 `Registry` 默认使用本机 pnpm 配置，也可选择 npm 官方源或国内镜像源。
 
-The dialog's `Registry` selector defaults to your own pnpm configuration; you can also pick the official npm registry or the mainland-China mirror directly. On a slow connection to npmjs, `registry.npmmirror.com` is usually much faster.
+### 使用命令行安装
 
-This is the only path that needs no terminal, and it works in the desktop app too.
-
-### Command line
-
-Install it into the profile you boot dsh with. If you start with `dsh web`, that is `web`:
+安装到启动 dsh 所用的 profile。以 `dsh web` 启动时，profile 为 `web`：
 
 ```bash
 dsh plugin --profile web add @melosic/dsh-dev-workflow
 ```
 
-The templates that ship with dsh are `web`, `headless`, `acp`, `sdk` and `sdk-minimal`; a profile of your own takes its own name.
-
-**The desktop app is the exception**: its profile is `desktop`, and the plain `dsh` command refuses to manage it (`profile "desktop" is managed exclusively by the Electron application`). Use the CLI the app ships:
+dsh 自带的 profile 包括 `web`、`headless`、`acp`、`sdk` 与 `sdk-minimal`，自建 profile 使用其自身名称。桌面应用的 profile 为 `desktop`，须使用应用自带的命令行工具：
 
 ```bash
-"<desktop install>/resources/runtime/cli/bin/dsh.cmd" plugin --profile desktop add @melosic/dsh-dev-workflow
+"<桌面应用安装目录>/resources/runtime/cli/bin/dsh.cmd" plugin --profile desktop add @melosic/dsh-dev-workflow
 ```
 
-Use DSH's installer rather than `npm install`: a profile only loads the bundles named in its own `dsh.profile.bundles` list, and the installer is what writes both the dependency and that entry.
+请使用 dsh 的安装命令，不要直接使用 `npm install`：profile 只加载其 `dsh.profile.bundles` 清单中登记的包，安装命令会同时写入依赖与登记项。
 
 ```bash
-# update / uninstall — copy the profile prefix from above
+# 更新 / 卸载（profile 前缀与安装时一致）
 dsh plugin --profile web add @melosic/dsh-dev-workflow@latest
 dsh plugin --profile web remove @melosic/dsh-dev-workflow
 ```
 
-Reload dsh, then run `/dev-workflow status` to confirm it is working:
+重新加载 dsh 后，运行 `/dev-workflow status` 确认插件状态。第一行显示“已开启”即表示安装成功；行为设置在设置面板中调整，无需重启。
 
-```console
-$ /dev-workflow status
-dev-workflow is on. Conventions stay resident as a short summary; details are read on demand.
-Locale: en-US (configuration says "auto").
-Scope: every repository. This working directory is checked.
-No check has run in this session yet.
-Guard hits: none.
-Security audit enabled. Guard decisions are appended to .dev-docs/audit-log.jsonl, which stays out of the model's context. Whether git tracks it is up to this repository's .gitignore.
-```
+## 配置
 
-If the first line says "is on", the install worked. If it says "off for this session" or "this one is NOT marked", the plugin is deliberately doing nothing — type `/dev-workflow on`, or create the marker file described in the next section.
+默认规则采用 Conventional Commits 与 Keep a Changelog。可调整的项目包括提交类型、是否要求 scope、标题长度、PR 段落、CHANGELOG 分类名称与发布工具清单等，完整字段见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
-Behaviour is changed in the settings panel; nothing there needs a restart.
+两项常用设置：
 
-## Configuration
+- **按仓库生效**：`scope: 'marked'` 时，仅在根目录带有 `.dsh/dev-workflow.yml` 的仓库中启用检查与守卫。
+- **完全关闭**：`/dev-workflow off` 会撤下工具、技能、触发器与守卫，常驻成本降为零；`/dev-workflow on` 可重新启用。
 
-The defaults are the common ones (Conventional Commits, Keep a Changelog). Everything a machine can check is adjustable — the type list, whether a scope is required, subject length, which PR sections are expected, the changelog category names, which publishing tools count. Tuned to your guide, it is that project's gate rather than this repository's. The full field list is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+## 边界
 
-- **Per repository, not per machine.** `scope: 'marked'` limits the rules to repositories whose root carries a `.dsh/dev-workflow.yml`; elsewhere the guards and triggers stay quiet and the skill-catalogue line disappears (the two tool definitions are registered per process, so they ride along).
-- **200–250 tokens resident.** The full spec is read on demand; what stays resident is two tool definitions and one skill-catalogue line. See [docs/TOKEN-BUDGET.md](docs/TOKEN-BUDGET.md).
-- **`off` really turns it off.** `/dev-workflow off` withdraws the tools, skill, triggers and guards, and the resident cost drops to zero. The command stays, so `/dev-workflow on` brings it back.
+- 本插件是提交前的预检，不替代 CI；CI 的结果才是最终判定。
+- 本插件不审查代码内容，不运行测试，不格式化代码。
+- 需要判断的事项由用户决定，插件只负责在执行前提出询问。
+- 无法读取提交信息或变更文件清单时，插件会说明该规则未执行，不会报告为通过。
+- 识别能力的已知边界见 [docs/SECURITY.md](docs/SECURITY.md)。
 
-## Boundaries
+## 环境要求
 
-- It does not replace CI. It is a pre-flight check; CI is the verdict.
-- It does not review code, run tests, or format anything.
-- It does not decide for you: the question is asked of you, and your refusal stands.
-- It does not guess. When it cannot read the commit message or the changed-file list, it says that rule did not run instead of reporting a pass.
-- Some paths it cannot see are listed under "what we cannot see" in [docs/TRIGGERS.md](docs/TRIGGERS.md). That table is a promise, not a disclaimer.
+| 组件 | 版本 |
+| --- | --- |
+| DeepSeek Harness | `0.2.0-rc.2`、`0.2.1-rc.2` 或 `0.2.2-rc.5` |
+| Node.js | `>=20`（宿主可能要求更高版本） |
+| pnpm | 任意版本，仅 `dsh plugin` 需要，须在 `PATH` 中 |
 
-## Requirements
+DSH 版本只列出实际测试过的版本，不使用范围声明。版本不符时，`dsh plugin add` 会拒绝安装并给出 `dsh plugin allow-version` 的处理方式；已安装的旧版本会在启动时被禁用并说明原因。
 
-| Component | Version | Notes |
-| --- | --- | --- |
-| DeepSeek Harness runtime | `0.2.0-rc.2`, `0.2.1-rc.2` or `0.2.2-rc.5` | `dsh --version` |
-| Node.js | `>=20` | the plugin's own floor; the host may need newer (`0.2.2-rc.5` wants `>=24.9.0`) |
-| pnpm | any; not checked | only needed by `dsh plugin`, and it must be on `PATH` |
+## 文档
 
-Those are the only versions, not a range: they are the ones this plugin has actually been loaded on, and a range would also claim every 0.2 prerelease in between and every 0.3 after them. The cost is that a new DSH prerelease needs a new release of this plugin — which is the honest direction, because "not tested" should read as "unsupported". When the version is one of the others, **`dsh plugin add` refuses the install outright** (`dsh: installation rejected: Plugin … is incompatible with dsh …`, nothing is installed) and prints the `dsh plugin allow-version` escape hatch. An already-installed older copy behaves differently: the plugin is disabled at startup with `dsh: disabling profile plugin …` on stderr, and the rest of the profile loads normally. Both say why; neither is silent. Check `dsh --version` against the list above before filing a bug, and paste the output of `/dev-workflow status` into the issue; how the list is chosen is in [docs/PUBLISHING.md](docs/PUBLISHING.md).
+- [skills/dsh-dev-workflow/SKILL.zh.md](skills/dsh-dev-workflow/SKILL.zh.md) — 规范全文（中文版为准）
+- [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — 全部配置字段与默认值
+- [docs/SECURITY.md](docs/SECURITY.md) — 守卫的判定范围、默认值与已知边界
+- [docs/README.md](docs/README.md) — 仓库文档索引
+- [CHANGELOG.md](CHANGELOG.md) — 版本历史
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 贡献方式
 
-## Documentation
+## 许可证
 
-- [docs/README.md](docs/README.md) — the index of all documentation: start here and pick a reading path.
-- [docs/SECURITY.md](docs/SECURITY.md) — what each of the five guards stops, why the defaults are what they are, and the known boundaries.
-- [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — every adjustable field and its default, including the file-only settings the panel does not show.
-- [CHANGELOG.md](CHANGELOG.md) — release history, Keep a Changelog format.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — how to set up, branch, commit, and submit changes.
-
-## Contributing
-
-Contributions are welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) first. It states how much
-ceremony a change needs: a micro-change (version bump, typo, one-line fix) lands straight on
-`main`, while a task-sized change gets one branch and one squash-merged pull request.
-
-## License
-
-[MIT](LICENSE) © 2026 Melosic
+[MIT](LICENSE)

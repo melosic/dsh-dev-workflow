@@ -6,15 +6,11 @@
 // 2. The bundle manifest must ship cordis.patch.yml, or the patch never applies.
 //    `dsh.bundle.patch` is read from package.json and resolved relative to the
 //    package directory, so both the pointer and the file have to line up.
-// 3. SKILL.md and SKILL.zh.md must stay the same specification in two languages:
-//    each carries valid frontmatter, and both expose the same sections in the
-//    same order.
-//
-//    The headings themselves are localized (matching README.md / README.zh.md),
-//    so cross-language order cannot be compared as text. What is checked is the
-//    heading *shape*: the same count of `##` sections, and the same sequence of
-//    heading levels, at every position. A section added to one file only, or a
-//    subsection introduced in one file only, fails.
+// 3. The Chinese SKILL.zh.md is the authoritative specification and SKILL.md
+//    is a reference translation updated at release time, so the two are no
+//    longer required to change together or expose the same sections. Each
+//    file must still carry valid frontmatter, because the host reads the
+//    name and description from it.
 // 4. No shipped document may cite a development phase by number. The numbered
 //    phases are defined in `.dev-docs/PROGRESS.md`, which is gitignored and
 //    absent from a clone, so a reader on GitHub cannot resolve "已接受（第七阶段）".
@@ -310,20 +306,21 @@ const skillFiles = ['skills/dsh-dev-workflow/SKILL.md', 'skills/dsh-dev-workflow
 before = mark()
 
 /**
- * Read a skill file: validate its frontmatter and return the heading levels of
- * its body, so the two languages can be compared structurally.
+ * Validate a skill file's frontmatter. The Chinese text is authoritative and
+ * the English file is a reference translation, so their sections are not
+ * compared; the host still needs a valid name and description from each.
  */
-function readSkill(relative) {
+function checkSkillFrontmatter(relative) {
   const text = readFileSync(new URL(relative, root), 'utf8')
   const lines = text.split(/\r?\n/)
   if (lines[0]?.trim() !== '---') {
     failures.push(`${relative}: missing YAML frontmatter`)
-    return []
+    return
   }
   const close = lines.findIndex((line, index) => index > 0 && line.trim() === '---')
   if (close === -1) {
     failures.push(`${relative}: unterminated YAML frontmatter`)
-    return []
+    return
   }
 
   const frontmatter = lines.slice(1, close).join('\n')
@@ -336,43 +333,10 @@ function readSkill(relative) {
   if (!/^description:\s*(?:[>|].*)?$/m.test(frontmatter)) {
     failures.push(`${relative}: frontmatter requires description`)
   }
-
-  // Heading shape only: `##`-level sections, in order. The heading text differs
-  // per language by design, so only the level sequence is comparable.
-  // Fenced code blocks are skipped: the PR template inside one contains `##`
-  // lines that are sample text, not sections of this specification.
-  const shape = []
-  let fence = null
-  for (const line of lines.slice(close + 1)) {
-    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line)
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1][0]
-      fence = fence === null ? marker : fence === marker ? null : fence
-      continue
-    }
-    if (fence !== null) continue
-    const heading = /^(#{1,6})\s+\S/.exec(line)
-    if (heading !== null) shape.push(heading[1])
-  }
-  return shape
 }
 
-const skillShapes = skillFiles.map(readSkill)
-const [enShape, zhShape] = skillShapes
-if (enShape.length !== zhShape.length) {
-  failures.push(
-    `${skillFiles[1]}: has ${zhShape.length} headings, ${skillFiles[0]} has ${enShape.length}`,
-  )
-} else {
-  for (let i = 0; i < enShape.length; i += 1) {
-    if (enShape[i] !== zhShape[i]) {
-      failures.push(
-        `${skillFiles[1]}: heading ${i + 1} is "${zhShape[i]}" but ${skillFiles[0]} uses "${enShape[i]}"`,
-      )
-    }
-  }
-}
-ok(`skill headings aligned (${enShape.length} sections)`, before)
+for (const file of skillFiles) checkSkillFrontmatter(file)
+ok(`skill frontmatter valid (${skillFiles.length} files)`, before)
 
 // 4. Phase-number citations, as described above. Walking the repository also
 //    covers `.dev-docs/`, where the numbering is actually defined, so that
@@ -470,9 +434,8 @@ ok(`published entry points present (${shipped.length} checked)`, before)
 //    copy because a fresh clone has no build output to import it from, and
 //    proven against the built schema below so the copy cannot drift.
 const mirrors = [
-  ['README.md', 'README.zh.md'],
+  ['README.md', 'README.en.md'],
   ['locale/en.json', 'locale/zh.json'],
-  ['skills/dsh-dev-workflow/SKILL.md', 'skills/dsh-dev-workflow/SKILL.zh.md'],
 ]
 const changed = new Set(changedFiles())
 before = mark()

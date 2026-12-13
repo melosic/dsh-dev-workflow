@@ -123,13 +123,12 @@ describe('src/config.ts', () => {
   it('defaults the document layout to this repository', () => {
     const config = Config({})
 
-    expect(plain(config.docs.readme)).toEqual(['README.md', 'README.zh.md'])
+    expect(plain(config.docs.readme)).toEqual(['README.md', 'README.en.md'])
     expect(plain(config.docs.changelog)).toBe('CHANGELOG.md')
     expect(plain(config.docs.docsDir)).toBe('docs/')
     expect(plain(config.docs.mirrors)).toEqual([
-      ['README.md', 'README.zh.md'],
+      ['README.md', 'README.en.md'],
       ['locale/en.json', 'locale/zh.json'],
-      ['skills/dsh-dev-workflow/SKILL.md', 'skills/dsh-dev-workflow/SKILL.zh.md'],
     ])
   })
 

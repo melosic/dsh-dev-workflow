@@ -115,7 +115,7 @@ export const Config = z.object({
   /** Where this repository keeps the documents a change is expected to update. */
   docs: z
     .object({
-      readme: z.array(z.string()).default(['README.md', 'README.zh.md']).volatile(),
+      readme: z.array(z.string()).default(['README.md', 'README.en.md']).volatile(),
       changelog: z.string().default('CHANGELOG.md').volatile(),
       docsDir: z.string().default('docs/').volatile(),
       /**
@@ -126,9 +126,8 @@ export const Config = z.object({
       mirrors: z
         .array(z.array(z.string()))
         .default([
-          ['README.md', 'README.zh.md'],
+          ['README.md', 'README.en.md'],
           ['locale/en.json', 'locale/zh.json'],
-          ['skills/dsh-dev-workflow/SKILL.md', 'skills/dsh-dev-workflow/SKILL.zh.md'],
         ])
         .volatile(),
       /**

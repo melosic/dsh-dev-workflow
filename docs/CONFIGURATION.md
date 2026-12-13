@@ -86,19 +86,18 @@ DSH 的启用单位是 profile，而 profile 是按机器存在的：插件装�
 
 | 字段 | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
-| `readme` | `string[]` | `['README.md', 'README.zh.md']` | 哪些文件算「README 类文档」 |
+| `readme` | `string[]` | `['README.md', 'README.en.md']` | 哪些文件算「README 类文档」 |
 | `changelog` | `string` | `'CHANGELOG.md'` | CHANGELOG 的路径 |
 | `docsDir` | `string` | `'docs/'` | 文档目录；其下的文件都算文档 |
 | `exclude` | `string[]` | `[]` | 算作文档的路径前缀；命中的文件不再被当成代码改动，因此不会触发文档滞后检查 |
-| `mirrors` | `string[][]` | 三组 | 必须一起改动的文件组，每组一行 |
+| `mirrors` | `string[][]` | 两组 | 必须一起改动的文件组，每组一行 |
 
-`mirrors` 的默认值是本仓库真实存在的三对文件：
+`mirrors` 的默认值是本仓库真实存在的两对文件：
 
 ```js
 [
-  ['README.md', 'README.zh.md'],
+  ['README.md', 'README.en.md'],
   ['locale/en.json', 'locale/zh.json'],
-  ['skills/dsh-dev-workflow/SKILL.md', 'skills/dsh-dev-workflow/SKILL.zh.md'],
 ]
 ```
 
@@ -108,7 +107,7 @@ DSH 的启用单位是 profile，而 profile 是按机器存在的：插件装�
 - 其他文件正躺在暂存区或工作区里编辑（成对的另一个文件也在这次改动里） → **只警告**
   （「分支推出前把这一对补完」）。
 
-「本来就有」这一条是为新仓库留的：全新项目第一次提交只暂存 `README.md`，`README.zh.md` 从未
+「本来就有」这一条是为新仓库留的：全新项目第一次提交只暂存 `README.md`，`README.en.md` 从未
 存在过，不该被当成漏改。所以往 `mirrors` 里加一组之前，先确认那两份文件在仓库里真的存在；
 只打算以后才写的文件，先别放进 `mirrors`。
 
