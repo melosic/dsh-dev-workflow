@@ -83,7 +83,7 @@ pnpm pack --dry-run
 本仓库的实测输出（v0.1.0）为 tarball `melosic-dsh-dev-workflow-0.1.0.tgz`，其中至少有：
 
 ```
-CHANGELOG.md  cordis.patch.yml  client.js  LICENSE  README.md  README.zh.md  package.json
+CHANGELOG.md  cordis.patch.yml  client.js  LICENSE  README.md  README.en.md  package.json
 lib/**（.js + .d.ts + .js.map）
 locale/en.json  locale/zh.json
 skills/dsh-dev-workflow/SKILL.md  skills/dsh-dev-workflow/SKILL.zh.md

@@ -101,7 +101,7 @@ export async function listChangedFiles(
  *
  * This answers "has this document ever existed here?", which the mirrored-pair
  * rule needs and a change set cannot answer: a repository that never had
- * `README.zh.md` and one that has it and left it out of this commit produce the
+ * `README.en.md` and one that has it and left it out of this commit produce the
  * same listing. A failure yields `undefined` rather than an empty list: an
  * unreadable tree must not be read as "nothing exists", because that would
  * quietly switch the rule off.
@@ -231,7 +231,7 @@ export function checkDocSync(input: DocSyncInput, config: Config, t: Translate):
     if (touched.length === 0 || touched.length === group.length) continue
     // Only a half the project already keeps can have been left behind. A missing
     // half that has never existed here is a document this project does not keep —
-    // a project written in one language has no README.zh.md — and demanding it
+    // a project written in one language has no README.en.md — and demanding it
     // would stop a brand-new repository at its very first commit.
     const missing = group.filter(
       (path) => !changed.has(path) && (existing === undefined || existing.has(path)),
