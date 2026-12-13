@@ -23,6 +23,10 @@
 - 默认 README 改为中文，英文版移至 `README.en.md`；默认 `mirrors` 不再包含 SKILL 中英一对。
 - 仓库文档合并瘦身：守卫与触发并入 `docs/SECURITY.md`，架构、工具、双语与 token 并入 `docs/DEVELOPMENT.md`，ADR 并为 `docs/DECISIONS.md`；旧文档路径失效。
 
+### Fixed
+
+- `git rebase --exec` / `-x` 此前不命中 git-guard，现按 `gitGuard.rebase` 判定（默认询问），含 `--exec=<命令>` 与恢复选项同现的写法。
+
 ## [0.9.0] - 2026-12-09
 
 ### Changed

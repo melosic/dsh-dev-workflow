@@ -158,11 +158,13 @@ export function detectAllGuards(command: string, config: Config): GuardHit[] {
       hits.push({ reason: 'security.guard.hard_reset', action: guard.hardReset.get() })
     } else if (
       subcommand === 'rebase' &&
-      !args.some((word) => REBASE_RECOVERY.has(word)) &&
-      // `--exec` in the same call runs a command per commit, so an invocation
-      // that continues a rebase and also executes is not the safe spelling.
-      !args.includes('--exec') &&
-      !hasShortOption(args, 'x')
+      // `--exec`/`-x` runs a command per commit, so it is a hit even alongside
+      // a recovery option: an invocation that continues a rebase and also
+      // executes is not the safe spelling.
+      (args.includes('--exec') ||
+        args.some((word) => word.startsWith('--exec=')) ||
+        hasShortOption(args, 'x') ||
+        !args.some((word) => REBASE_RECOVERY.has(word)))
     ) {
       hits.push({ reason: 'security.guard.rebase', action: guard.rebase.get() })
     } else if (subcommand === 'clean' && (args.includes('--force') || hasShortOption(args, 'f'))) {
