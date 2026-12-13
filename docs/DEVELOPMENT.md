@@ -1,8 +1,233 @@
 # 开发指引
 
-本文说明**怎么在本仓库里改代码**：本地循环、测试怎么组织、加一条规则要动哪些文件、
-以及 CI 会拦住什么。[`CONTRIBUTING.md`](../CONTRIBUTING.md) 讲的是协作规则（分支、提交信息、
-PR 流程），本文讲的是工程实践，两者互补。
+本文给在本仓库改代码的人：架构要点、模块地图、本地循环、工具清单、
+双语政策、token 预算的复算方法，以及加一条新规则要动什么。
+协作规则（分支、提交信息、PR 流程）见 [`CONTRIBUTING.md`](../CONTRIBUTING.md)；
+配置字段见 [CONFIGURATION.md](CONFIGURATION.md)；
+守卫拦什么、默认档位见 [SECURITY.md](SECURITY.md)；
+发版步骤见 [PUBLISHING.md](PUBLISHING.md)。这些事实只在各自文件里写，
+本文不复述。
+
+## 架构要点
+
+DSH 是 Cordis 微内核：内核提供上下文、服务注册与事件总线，工具、技能、
+命令、子进程都是插件。本插件入口是 `src/index.ts`，具名导出五个：
+`name`（`dev-workflow`，须与 `cordis.patch.yml` 的 `id` 一致）、
+`inject`、`apply`、`Config`、`createRuntime`。
+
+- **不使用 `export default`。** DSH 的 loader 在 ESM/CJS 互操作时会解包
+  默认导出，同文件里的 `inject` / `Config` / `name` 会跟着丢掉，插件以
+  错误形式挂载。不要新增导出：`tests/register.spec.ts` 断言导出恰好五个。
+- `inject` 只声明两个无法缺席的宿主服务：`tools`（两个检查工具）和
+  `skills`（工作流规范）。写的是服务名，不是 npm 包名。
+- `subprocess`（跑 git）、`commands`（`/dev-workflow`）、`settings`
+  （设置面板）故意不写进 `inject`，用 `ctx.get(...)` / `ctx.inject(...)`
+  可选取用。缺了它们插件照样挂载，只是少一项能力。代价是服务可能在
+  插件存活期间消失，所以每次使用前重新取，不要缓存服务本身
+  （见 `src/git.ts` 的 `service()`、`src/index.ts` 的 `activate()`）。
+- 依赖方向单向：`index.ts` 依赖所有模块，模块之间只向下依赖
+  （`commands` 与 `triggers` 依赖 `checks`，`checks` 依赖 `tools` 与
+  `shell`）。没有循环，没有全局单例；各模块导出 `createX(options)`
+  工厂，需要的能力由调用方注入。
+
+### Runtime 与注销
+
+`createRuntime(ctx, config)` 把「插件当前在做什么」收敛成访问器加一个
+开关（`active` / `setActive`）。`off` 不是安静地不回答，而是把注册
+本身撤掉：常驻 token 成本等于这些注册，关掉后必须归零。`releases`
+数组按注册顺序存 disposer，`setActive(false)` 逆序逐个调用。
+
+`ctx.tools.register()` 与 `ctx.commands.register()` 返回的 disposer
+绑定的是服务自己的上下文，不是调用方 fiber。只存数组的话，插件 fiber
+卸载（热重载、禁用）时注册不会消失，会留下悬挂的工具定义。所以
+`bind()` 把 disposer 包一层幂等，再用 `ctx.effect(...)` 挂到本插件
+fiber 上，显式 `off` 与 fiber 卸载两条路都能清干净。`ctx.on` 的
+disposer 本来就归当前 fiber，没有这个问题。
+
+### 设置面板
+
+面板分两半，靠设置命名空间字符串配对：Host 半在 `src/index.ts`，
+浏览器半是仓库根目录手写的 `client.js`（本包没有打包器，不走 `src/`
+编译）。
+
+- Host 半用 `configure({ auto: false })` 关掉 schema 自动页，因为面板
+  需要分组、说明文字和只读高级区，自动页给不了。
+- 面板保存时 loader 把新值提交进运行中的 volatile 引用，读取方自然
+  看到新值，这是「改完不用重启」的机制。`resync()` 只重算 locale，
+  并在「构建注册时用到的开关」签名变化时整体重建注册；签名没变时，
+  手工 `/dev-workflow off` 不会被一次无关编辑撤销。
+- 浏览器半只渲染、不持久化：`DraftForm` 暂存草稿，`save()` 把改动
+  拼成 `{ op: 'set' | 'unset', path, value }` 批次，带读到的 revision
+  调 `scope.mutate(ops, revision)`，冲突检测与落盘归宿主。`unset`
+  表示回到继承值，选回默认值也发它。导航项在 Host 开始服务该命名
+  空间之后才注册（`configForms.whileServed`），否则卡片读不到东西。
+- 面板不引入 DSH 私有组件，类名带 `dsw-dev-workflow-` 前缀，颜色只用
+  主题发布的 `--dsw-alias-*` token，不认识的回落到字面量。
+- 命名空间写错两半永不配对，`tests/settings-schema.spec.ts` 拿
+  `cordis.patch.yml` 的 `id:` 逐字比对；Host 注册与往返另有
+  `tests/settings-register.spec.ts`、`tests/settings-roundtrip.spec.ts`。
+
+### 一次动作检查的数据流
+
+agent 调 bash/pwsh 工具时，八个监听器挂在同一个 `tools/pre-execute`
+waterfall 上，互相独立：三个触发器（提交前、PR 创建前、打 tag /
+发布前）守规范，五个守卫（危险 git、对外动作、危险 shell、敏感
+路径、凭据泄漏）守工作成果。开关分别是 `enableOwnTrigger` 与各守卫
+的 `enabled`，判定细节与默认档位见 [SECURITY.md](SECURITY.md)。
+
+监听器先 `await next()`，上游 allow 时才自查。`next()` 返回 allow
+以外的值时不改判上游：`cancel` 原样透传；`deny` 保留拒绝，只把本级
+发现追加进理由；guard 只在自己的策略更严（`deny` 对上游的 `ask`）
+时覆盖。
+
+八个监听器共享四样东西，改其中任何一样都要想清影响面：
+
+- `src/shell.ts`：命令行解析（见下），保证各监听器对「什么算 git、
+  什么算程序名」答案一致。
+- `src/triggers/shared.ts`：截断、双语提示、结算与文件读取，三个
+  触发器共用。结算自己通过审批接缝提问，只有拿到 `allowed-once`
+  才记入状态——dispatcher 在监听器返回之后才结算 `ask`，答案不
+  回传，「返回 ask」不等于获批。
+- `src/approval-policy.ts`：审批类型与 `unaskable()`——会话审批策略
+  为 `never` 时把 `ask` 改成自己给出的 `deny` 并说明原因，因为问了
+  也没人答。它刻意不 import 任何本地模块，否则会与守卫侧成环。
+- `src/guard/shared.ts`：`createGuard()` 提供接线、计数、审计与档位
+  决策，五道守卫各自只给一个 `detect(exec)`；策略差异（谁是 `ask`、
+  谁固定 `deny`）留在各自文件。`outward-guard.ts` 复用触发器的
+  `detectRelease()` / `detectPullRequest()`，因为「什么算一次发版」
+  只能有一个答案。
+- `src/state.ts`：命中计数与「同一会话同一问题只提示一次」的记忆，
+  只在用户批准后记入；拒绝、取消、没人被问到都不记。
+
+### 共用的判定层
+
+`src/checks.ts` 的 `evaluate(input, config, t)` 是纯函数：给一份工作区
+变更加一条提交信息，返回问题清单。调用方有触发器（提交前拦截，并用
+另一语言的 `t` 渲染双语提示）和 `/dev-workflow check`。
+`checkCommitMessage(input, t)` 同理被工具本身和 PR 触发器共用——
+PR 标题在 squash merge 后就是 `main` 上的提交信息，必须过同一套规则。
+
+纯函数不是洁癖：审批提示的中英两份，每一份都必须用对应语言的翻译器
+重跑一遍 `evaluate`，否则英文提示里会嵌中文问题（见「双语政策」）。
+工作区只读一次（`git status --porcelain=v1 --untracked-files=all`，
+由调用方执行），之后都是对文件列表与字符串的操作，这是能重跑的前提。
+
+PR 检查还用 `src/tools/merge-preview.ts` 跑 `git merge-tree`，算本分支
+与本地另一个未合并分支会不会冲突。它只写对象库，不碰工作区、索引与
+网络，所以放在 `pre-execute` 上安全。
+
+### 不跑 shell 的命令行解析
+
+插件要识别 `git commit`、`gh pr create`、`git tag`、`npm publish`、
+`git push --force`，但不通过执行 shell 来识别。`src/shell.ts` 只做
+有限词法：`tokenize()` 处理引号、转义与 `&&` / `||` / `;` / `|` /
+换行，`${VAR}` 保留为一个词；`segments()` 按运算符切段逐段判断；
+`skipWrappers()` 剥掉 `sudo`、`env`、`npx` 等包装词与 `VAR=value`
+赋值；`programInvocations()` 取程序名 basename；`gitInvocations()`
+在其上跳过带值的全局选项取出子命令。
+
+`tokenize()` 与 `quoteCommandWords()` 是同一个 `lexWords()` 的薄包装，
+差别只剩 `retainSubstitution` 一个开关。不要再写第二份词法：曾经有过
+两份，对「换行算不算分隔符」答案不同，一行 `git status` 后跟一行
+`npm publish` 就被读成一条命令，五个识别器全部看不见第二条。
+
+能力边界是刻意的：引号里的 `git commit` 不算命令；shell 的 `-c`
+参数与 `$(...)`、反引号里的命令递归解析；解释器内部（`node -e`、
+`python -c`）不透明，不读；提交信息含 `$(...)` 或反引号、或用
+`git commit -F -` / `gh pr create --body-file -` 时放弃判定。
+原则是宁可不开口，也不误报。哪些情形算一次提交、PR、发版，见
+[SECURITY.md](SECURITY.md)。
+
+### 错误处理约定
+
+- 工具执行失败返回 `{ error: ... }`，不抛异常；`/dev-workflow check`
+  遇到 git 不可用返回 `{ kind: 'error', text }`。
+- 事件监听器必须总是 settle，门禁里抛异常会变成工具调用失败。
+- 没有可用服务时静默降级：没有 `subprocess` 时判定退化为只检查提交
+  信息；没有 `commands` 时命令不注册；没有 `approval` 时宿主把
+  `ask` 变成拒绝，这是宿主行为，不是插件的选择。
+
+## 模块地图
+
+下表与 `src/` 双向一致，由 `pnpm ci:checks` 校验：地图里每一行都要有
+对应文件，`src/` 下每个 `.ts` 也都要有对应行。新增或删除模块时同步
+改这一节。`client.js` 在仓库根目录，不走 `src/` 编译，单列在最后。
+
+```
+src/
+├── index.ts                  插件入口：构造 Runtime，注册/注销全部资源
+├── config.ts                 Schemastery 配置面（唯一声明处，每个字段带默认值）
+├── scope.ts                  这个仓库要不要规则（`scope: marked` 时读标记文件）
+├── scope-route.ts            设置面板选好的文件夹 → 写标记文件（只对 owner 开放的 POST 路由）
+├── i18n.ts                   locale 解析 + 字典读写 + t()
+├── state.ts                  会话内去重状态与守卫命中计数（纯内存）
+├── cwd.ts                    会话当前目录（header 只记起点，`cd` 之后要问服务）
+├── shell.ts                  不跑 shell 的命令行解析（触发器与守卫共用）
+├── checks.ts                 一次变更的判定逻辑（触发器与 /dev-workflow check 共用）
+├── pr-sections.ts            PR 正文按哪几个 `##` 段落判定（先读模板，配置是覆盖）
+├── approval-policy.ts        `never` 档下不提问，以及审批接缝缺席时的降级
+├── git.ts                    通过可选服务 subprocess 运行 git
+├── audit.ts                  脱敏后的审计记录（.dev-docs/audit-log.jsonl）
+├── skills/
+│   └── provider.ts           技能 provider：目录条目 + 按需全文
+├── tools/
+│   ├── result.ts             CheckResult 与统一的渲染格式
+│   ├── merge-preview.ts      两条分支合并会不会冲突（只读，git merge-tree）
+│   ├── check-commit-message.ts
+│   └── check-doc-sync.ts
+├── triggers/
+│   ├── shared.ts             三个触发器共用的截断、双语提示、结算与文件读取
+│   ├── pre-commit.ts         tools/pre-execute 上的提交前检查
+│   ├── pre-pr.ts             gh pr create 的标题、描述与并行分支冲突检查
+│   └── pre-release.ts        git tag / npm publish 的发版检查
+├── guard/
+│   ├── shared.ts             五道守卫共用的事件接线与档位决策
+│   ├── approval.ts           守卫侧审批提问：把接缝的答案翻成放行或拒绝
+│   ├── git-guard.ts          危险 git 命令
+│   ├── outward-guard.ts      对外可见动作（推送、标签、PR、issue、发布）
+│   ├── command-guard.ts      危险 shell 命令
+│   ├── file-guard.ts         敏感路径
+│   └── secret-guard.ts       凭据泄漏
+└── commands/
+    └── dev-workflow.ts       /dev-workflow 的子命令分派
+
+client.js                     浏览器半：设置面板（仓库根目录，不走 src/ 的编译）
+```
+
+`src/` 之外的一切都不进构建产物：`tsconfig.json` 的 `include` 只有
+`src/**/*.ts`，`rootDir` 是 `src`。`locale/` 是展示元数据与字典
+（目录名必须是单数，文件名是短 id），`skills/` 是规范正文，
+`tests/` 是测试。
+
+两件事都叫「状态」，不要混：插件会话状态在 `src/state.ts`，纯内存，
+进程结束即忘，不落盘是设计目标；开发进度在 `.dev-docs/PROGRESS.md`，
+跨会话保留，被 `.gitignore` 忽略。`.dev-docs/` 是本机私有目录，克隆
+后不一定存在，任何会发布出去的文件都不能引用它，`AGENTS.md` 只放
+稳定规则不放进度也是这个原因。
+
+## 工具与命令
+
+参数、返回结构与判定规则以工具定义为准（`src/tools/`），本文只留
+清单。两个工具都是幂等的纯查询：读参数、返回结论，不改仓库、不写
+文件。工具名只能含 `[A-Za-z0-9_-]` 且不超过 64 字符，不得用 `:`
+等命名空间分隔符，这是宿主的 function-name 合同。
+
+| 名字 | 一句说明 |
+| --- | --- |
+| `check_commit_message` | 按 Conventional Commits 校验一条提交信息，阻塞项与建议分开返回 |
+| `check_doc_sync` | 检查文档是否跟着代码一起动：成对镜像漏改是阻塞项，没动文档是建议 |
+| `/dev-workflow` | 不经模型的命令：`status` / `on` / `off` / `check` / `mark` / `unmark`，无命令服务时静默跳过 |
+
+`off` 注销工具、技能 provider 与八个监听器，命令自身保留，否则用户
+没有命令可以敲回来。`mark` / `unmark` 在项目根建删标记文件
+`.dsh/dev-workflow.yml`，面板上的「选择文件夹…」走同一份写入。
+`status` 输出开关、locale、生效范围、最近一次检查、守卫命中计数
+（短标签加次数）、审计状态六行，细节以 `src/commands/dev-workflow.ts`
+为准。
+
+不另注册「问用户」工具：宿主已有 `ask_user_question`，守卫的决定也
+只有 allow / deny / cancel / ask 且不能改写参数。需要选项的决策写在
+规范里，由 agent 在拼命令之前问。
 
 ## 本地循环
 
@@ -11,271 +236,203 @@ pnpm install
 pnpm test:watch     # 边改边跑
 ```
 
-提交前跑与 CI 完全相同的检查：
+提交前跑与 CI 相同的检查（脚本定义见 `package.json`）：
 
 ```bash
 pnpm typecheck && pnpm typecheck:tests && pnpm typecheck:client && pnpm lint && pnpm format:check && pnpm test && pnpm build && pnpm ci:checks
 ```
 
-CI 还多一步 commitlint 校验提交信息（见 `.github/workflows/ci.yml`）；本地由 husky 的
-`commit-msg` 钩子在提交时执行同一套规则，所以本地循环与 CI 的差别只在「什么时候跑」。
+CI 另有 commitlint 校验提交信息与 PR 标题；本地由 husky 的
+`commit-msg` 钩子在提交时执行同一套规则，差别只在什么时候跑。
 
-`pnpm build` 产出 `lib/`，但**测试不读 `lib/`**：spec 直接 import `../src/*.js`，由 Vitest
-自己转译 TypeScript。因此改完 `src/` 不需要先构建就能看到测试结果，也不存在
-「测试跑的是旧构建产物」这种假绿。
+- **不要用裸 `tsc`。** 脚本都经过 `scripts/with-src.mjs`，保证 `src/`
+  不存在时安静跳过，并用项目内固定的 TypeScript。裸 `tsc` 会用到
+  PATH 上任意版本，报与 CI 无关的错误。
+- `pnpm build` 产出 `lib/`，但测试不读 `lib/`：spec 直接 import
+  `../src/*.js`，由 Vitest 转译。改完 `src/` 不需要先构建。
+- 三份 tsconfig 各管一段：`tsconfig.json` 查发布源码，
+  `tsconfig.test.json` 查 `tests/`，`tsconfig.client.json` 用
+  `allowJs` + `checkJs` 查手写的 `client.js`（配 `client-env.d.ts`
+  的宿主类型），那是浏览器半唯一的编译期保障。`scripts/` 是 `.mjs`，
+  由 ESLint 覆盖。三份配置都显式写 `types`，省略会让 node 类型环境
+  随 TypeScript 版本漂移；`tsconfig.client.json` 写 `[]`，因为那一半
+  是浏览器代码。`client.js` 的 `noImplicitAny` 故意关着，文件没有
+  注解，打开只会淹没真正的信号；要开先补注解。
 
-**不要用裸 `tsc`。** `package.json` 的脚本都经过 `scripts/with-src.mjs`，它保证 `src/`
-不存在时安静跳过，并且用项目内固定的 TypeScript 而非全局那份。直接敲 `tsc` 会用到
-PATH 上任意版本的编译器，报出与 CI 无关的错误。
+### 测试约定
 
-## 目录职责
+`tests/harness.ts` 不是测试文件，只被 spec 导入。加新 spec 优先复用
+它，不要再写一份假 context。每个 spec 顶部一行注释说明覆盖什么；
+spec 数量不写进文档，`ls tests/*.spec.ts | wc -l` 才是答案。
 
-| 路径 | 职责 | 改这里时要注意 |
-| --- | --- | --- |
-| `src/index.ts` | 插件入口：构造 Runtime，注册/注销全部资源 | 只能具名导出，**不得 `export default`** |
-| `src/config.ts` | Schemastery 配置面，唯一声明处 | 每个字段都要有默认值；新字段同步 `docs/CONFIGURATION.md` |
-| `src/i18n.ts` | locale 解析与 `t()` | 新 key 必须同时进 `locale/en.json` 与 `locale/zh.json` |
-| `src/state.ts` | 会话内去重与守卫计数（纯内存） | 不落盘：重启即忘是设计目标 |
-| `src/shell.ts` | 不跑 shell 的命令行解析 | 三个特性共用（提交、PR、发版），改动会同时影响触发器与守卫 |
-| `src/checks.ts` | 一次变更的判定逻辑 | 触发器与 `/dev-workflow check` 共用，别只改一侧 |
-| `src/git.ts` | 通过可选服务 `subprocess` 跑 git | 每次使用前重新取服务，不要在插件存活期间缓存 |
-| `src/tools/` | 两个工具的 `defineTool` 定义 | 工具名只能含 `[A-Za-z0-9_-]`，且 ≤ 64 字符 |
-| `src/guard/` | 五道守卫的识别与判定 | 新规则默认必须是 `ask`；`file-guard` / `secret-guard` 固定 `deny` |
-| `src/triggers/` | `tools/pre-execute` 监听器 | waterfall：必须先 `await next()` 再决定 |
-| `src/commands/` | `/dev-workflow` 子命令 | 用户可见文本一律走 `t()` |
-| `locale/` | 插件展示元数据（标题/描述） | 目录名必须是单数 `locale/`，文件名是短 id |
-| `skills/` | 工作流规范正文（两份语言） | 两份的**标题数量与层级顺序必须一致** |
-| `docs/` | 面向使用者与贡献者的文档 | 与代码同 PR 更新 |
-| `tests/` | 测试 | 见下节 |
+- 假 ctx 只记录、不服务：`createHarness()` 记下注册调用，让 spec
+  断言「注册了什么」。`commands` 与 `subprocess` 默认为 `undefined`
+  （模拟没有这两项能力的 profile），需要时用 `{ commands: true }` 打开。
+- 阻塞与建议分开断言：`evaluate()` 的 `ok` 只看 `errors`。建议走
+  `TriggerOptions.warn` 写进日志，`createHarness()` 的 `warnings`
+  数组收的就是它；另一个 sink `log` 是 debug 级别，拿它断言「用户
+  被告知了」等于没断言。
+- 断言报错文本用 `t()` 而不是字面量，字典改动时测试跟着动。
+- 建 runtime 的 spec 用 `harnessConfig()`，不要直接 `Config({})`：
+  默认 `audit.path` 是相对路径，驱动工具调用的 spec 会把夹具追加进
+  本仓库的 `.dev-docs/audit-log.jsonl`，污染在 diff 里看不见。
+  `harnessConfig()` 默认关审计落盘，测审计本身的 spec 自己传路径。
 
-`src/` 之外的一切都不进构建产物。`tsconfig.json` 的 `include` 只有 `src/**/*.ts`，
-`rootDir` 是 `src`，所以往 `src/` 之外放 `.ts` 不会污染 `lib/`。
+### CI 会拦什么
 
-### 会话状态与进度文件
+`.github/workflows/ci.yml` 两个 job：`verify`（ubuntu，Node 22）跑
+上面整套加 commitlint（分支提交与 PR 标题都查，squash 合并后落进
+`main` 的是标题）；`floor`（windows-latest，Node 20）只跑
+install / typecheck / test / build，证明 `engines.node >= 20` 的下限
+和 Windows 路径语义。`main` 保护要求 `verify` 通过、要求 PR、禁止
+强制推送。
 
-两件事都叫「状态」，但存放位置与生命周期完全不同，别混：
+`pnpm ci:checks`（`scripts/ci-checks.mjs`）是一组无第三方依赖的守卫，
+每条的理由写在脚本头注释里，那里是唯一出处，本文不逐条复述。改检查
+时改脚本注释，不要在本文另写一份。几条容易踩的：
 
-| 是什么 | 放在哪 | 生命周期 | 是否入库 |
-| --- | --- | --- | --- |
-| 插件的会话状态（去重、守卫计数、已批准的操作） | `src/state.ts`，纯内存 | 进程结束即忘 | 不适用 |
-| 开发进度（做到哪一步、下一步做什么） | `.dev-docs/PROGRESS.md` | 跨会话保留 | **否**，被 `.gitignore` 忽略 |
+- 两份 locale 字典 key 集合必须完全一致，英文面不得出现 CJK 字符
+  （`src/` 注释除外）。
+- 成对镜像文件同改（见「双语政策」）；改一半就失败，前提是另一半
+  在仓库里已经存在。
+- 模块地图与 `src/` 双向一致（见「模块地图」）。
+- 文档相对链接必须指向真实文件；发布页、版本号、DSH 版本清单等
+  多处对齐的事实都在这里查。
 
-`.dev-docs/` 是本机私有目录，克隆仓库后不一定存在，所以**任何会发布出去的文件都不能引用它**——
-读者解析不了。`AGENTS.md` 只放稳定规则、不放进度，原因就在这里。
+TypeScript 卡在 6.x：`typescript-eslint` 的 peer 范围不支持 TS 7，
+装上后 `pnpm lint` 在读第一个文件前就退出。`.github/dependabot.yml`
+因此按版本区间跳过 TS 7 提案，天花板跟着 linter 走。
 
-浏览器侧有另外两份配置：`tsconfig.client.json` 用 `allowJs` + `checkJs` 检查手写的
-`client.js`，`client-env.d.ts` 为它提供宿主类型（`window.__ModuleLoader__`、`react`
-外部模块、以及从客户端包导入的 `Context` 增补）。两者都是构建期输入，不在 `files` 里，
-不会随包发布。
+## 双语政策
 
-## 测试怎么组织
+中文为准，分三层：
 
-测试文件放在 `tests/`，命名建议 `describe` 用被测模块路径（如 `src/tools/check-doc-sync.ts`）、
-`it` 用可观察的行为描述，见 [`CONTRIBUTING.md`](../CONTRIBUTING.md) 的测试一节。
+| 对象 | 规则 |
+| --- | --- |
+| 规范 | `skills/dsh-dev-workflow/SKILL.zh.md` 是唯一为准版；英文 `SKILL.md` 是参考译本，发版时集中更新，开头注明以中文为准及译本对应版本，不要求同 PR 同步，CI 只验两份 frontmatter 合法 |
+| README | `README.md` 中文为默认版，`README.en.md` 为英文版，两份成对同改 |
+| 字典 | `locale/en.json` 与 `locale/zh.json` 成对同改，key 集合完全一致，CI 强制 |
 
-**`tests/harness.ts` 不是测试文件**，它不匹配 Vitest 的用例收集规则，只被各个 spec
-导入。加新 spec 时优先复用它，而不是再写一份假的 context——假 ctx 一旦出现两份，
-它们迟早会对不上真实注册契约。每个 `tests/*.spec.ts` 文件顶部有一行注释说明它覆盖什么，
-新增文件时照做（`tests/` 下当前有几个 spec 不写在这里：这个数字每次加测试都会变，
-写在这里只会腐化，`ls tests/*.spec.ts | wc -l` 才是答案）。
+README 与字典两对写在 `src/config.ts` 的 `docs.mirrors` 默认值里，
+`check_doc_sync` 与 CI 查的是同一份约定。规范不在 mirrors 里。
+「同步」指结构与关键事实一致，不是逐字对译；数字、命令、路径、
+默认值要在两种语言里说同一件事，这条靠 review，机器只验成对同改
+与 key 对齐。翻译正确性是人工审查项，CI 查不出来。
 
-几个写测试时必须知道的约定：
+用户可见字符串一律走 `t()`，不得硬编码。字典是扁平 JSON，key 用点分
+路径，值是 `{name}` 插值模板；缺失的 key 回退为 key 本身，漏翻译会
+显眼地出现在输出里。`locale/en.json` 的 `meta` 是唯一嵌套对象，数
+key 时先想清楚数的是顶层还是扁平化后的叶子，测试断言的是两边键集
+相等，不写死数量。
 
-- **假 ctx 只记录、不服务。** `tests/harness.ts` 的 `createHarness()` 把 `tools.register`、
-  `skills.registerProvider`、`ctx.on`、`ctx.effect` 的调用记下来，让 spec 断言
-  「注册了什么」，而不是「真实宿主会怎么用它」。`commands` 与 `subprocess` 默认为
-  `undefined`（模拟没有这两项能力的 profile），需要时用 `{ commands: true }` 打开。
-- **阻塞与建议要分开断言。** `evaluate()` 的 `ok` 只看 `errors`，`warnings` 不影响它。
-  「改了代码没动文档」是 `warn.no_document`，不会让触发器开口；只有「配对的镜像文件只改了
-  一半」和「`feat` 没补 CHANGELOG」这类 `errors` 才会。断言这类行为时写清楚断言在哪一层。
-  不开口不等于不提：建议走 `TriggerOptions.warn`（接 `ctx.logger.warn`），放行路径上逐条
-  写进日志，`createHarness()` 的 `warnings` 数组收的就是它。另一个 sink `log` 是 `debug`
-  级别，默认档位看不见——拿它断言「用户被告知了」等于没断言。
-- **断言报错文本用 `t()` 而不是字面量。** 字典改动时测试会跟着动，而不是留下一条
-  读不出意图的字符串比较。
-- **`locale/en.json` 的 `meta` 是唯一嵌套对象**，所以顶层 123 个 key、扁平化后 124 个叶子路径。
-  这个数字会随每条新文案变化，所以 `tests/i18n.spec.ts` 断言的是两边键集相等，而不是写死常量
-  ——写死的常量正是它和本文件对不上的原因。数 key 时想清楚数的是哪一层。
-- **建 runtime 的 spec 用 `harnessConfig()`，不要直接 `Config({})`。** 默认 `audit.path` 是相对
-  路径，审计按会话工作目录解析，而 spec 不改工作目录——于是驱动工具调用的 spec 会把测试夹具
-  追加进本仓库自己的 `.dev-docs/audit-log.jsonl`。那个目录被 gitignore 忽略，污染在 diff 里
-  看不见，只有翻文件时才会发现真假记录混在一起。`harnessConfig()` 默认关掉审计落盘，
-  要测审计本身的 spec 自己传 `audit.path`。
+语言选择：配置 `locale` 取 `auto`（默认，按运行时 locale 以 `zh`
+开头判中文）/ `en-US` / `zh-CN`。每次需要文案时解析，只在值真的
+变了时重建字典，改配置不必重启；技能目录条目与正文走同一个解析，
+永远同一种语言。`locale/` 目录名与短 id 文件名是宿主约定，内部
+`Locale` 类型仍写作 `en-US` / `zh-CN`，与文件名无关。
+
+审批提示给两份：显示语言由客户端决定，与插件 `config.locale` 无关，
+所以 `displayReason` 同时给 `en` 与 `zh`。中文键必须是字面 `zh`，
+写 `zh-CN` 匹配不上，会静默退回英文。问题清单必须用对应语言的
+翻译器重跑判定（见「共用的判定层」），守卫理由存字典 key、渲染时
+才展开；secret-guard 的参数只有模式名，匹配到的值绝不进入任何输出
+或审计记录。
+
+什么文本走 `t()`：用户可见输出、工具与参数描述、技能目录摘要走；
+面向贡献者的长文档、代码注释、诊断日志不走。注释必须用英文，日志
+记字典 key 而不是译文，key 是稳定标识符。`t()` 占位符缺失不报错，
+留下字面 `{name}`，输出里出现它优先怀疑漏传参数。
+
+## Token 预算
+
+装上插件后每条请求多付多少 token，靠复算，不靠抄数字：
+
+```bash
+pnpm build
+node scripts/token-probe.mjs
+```
+
+脚本输出两种语言的常驻字符数与估算 token，以及两份规范正文的字符数
+与行数。口径写在脚本里：常驻只计两个工具定义（名称、描述、参数
+schema，输出 schema 不进上下文）加一行技能目录条目；估算按非 CJK
+4 字符/token、CJK 1 字符/token，是保守上界；规范正文去掉 frontmatter
+再计，与 `SkillProvider.get()` 交给模型的一致。本文不保存实测数字，
+需要时现跑。
+
+量级判断是设计约束：常驻增量应在几百 token。守住它的几条：
+
+- 规范放在技能里按需读取，不进系统提示；全文每个会话至多付一次。
+- 目录行只有 `skill.summary` 一句，不附章节摘要或规则清单。
+- 工具描述保持一句话，规则写进描述会每轮重复付费。
+- 不监听消息事件往上下文塞内容，常驻成本不随会话增长。
+- 同一时刻只有一种 locale 生效，常驻的是一份目录行、一份工具描述。
+
+`mode: 'off'` 时不注册任何东西，常驻增量为零，这是它实现成注销注册
+的原因。`scope: 'marked'` 且仓库未标记时只省掉目录行，工具定义是
+进程级注册，照旧常驻。改常驻内容（新增工具、改 `skill.summary`、
+改工具描述）后重跑脚本；CI 不校验数字，若某次改动把增量从几百推到
+几千，说明内容放错了层，应回到技能正文。
 
 ## 加一条新规则要动什么
 
-以「git-guard 新增一条危险命令」为例，完整改动是：
+改一个行为，文档至多动两份：[CONFIGURATION.md](CONFIGURATION.md)
+（新字段）与 [SECURITY.md](SECURITY.md)（新规则拦什么、默认值）。
+其余是代码与配套文件。以 git-guard 新增一条危险命令为例：
 
-1. `src/config.ts` —— 在 `gitGuard` 下加字段，默认值用 `guardAction()`（工厂，不是共享实例：
-   共享的 schema 实例会把第一个字段解析出的值串到其它字段上）。
-2. `src/guard/git-guard.ts` —— 在 `detectGuard` 的判定链里加分支。判定顺序有意义：
-   取最严的规则，同级保留先入列者；`--no-verify` 在所有子命令判定**之后**才追加。
-3. `locale/en.json` + `locale/zh.json` —— 加 `security.guard.<name>`，以及它的
-   `security.guard.<name>.label`。前者是拦下来时给人看的一整句，后者是 `/dev-workflow status`
-   计数行里用的短标签；缺了 label，状态行会把 key 原样打出来。同一句文案被多种命令共用时，
-   在命中处传 `params`（只传命令种类，不传路径或命中的内容），别为每种写法各写一句。
-4. `tests/guard.spec.ts` —— 至少一条命中、一条最近的「不该命中」的反例。
-5. `docs/CONFIGURATION.md` + `docs/SECURITY.md` —— 新字段与新规则。
-6. `CHANGELOG.md` 的 `[Unreleased]`。
+1. `src/config.ts`：在 `gitGuard` 下加字段，默认值用 `guardAction()`
+   工厂，不要共享 schema 实例（会把先解析的值串到其它字段）。
+2. `src/guard/git-guard.ts`：在判定链加分支。顺序有意义：取最严规则，
+   同级保留先入列者；`--no-verify` 在所有子命令判定之后才追加。
+3. `locale/en.json` + `locale/zh.json`：加 `security.guard.<name>`
+   整句与 `<name>.label` 短标签，缺 label 状态行会把 key 原样打出来。
+   同一句文案被多种命令共用时传 `params`（只传命令种类，不传路径或
+   命中的内容），不要为每种写法各写一句。
+4. `tests/guard.spec.ts`：至少一条命中、一条最近的不该命中的反例。
+5. 文档两份：CONFIGURATION 加字段行，SECURITY 加规则说明。
+6. `CHANGELOG.md` 的 `[Unreleased]` 加一条。
 
-**加一整道新守卫同理，但不用碰 `src/index.ts` 以外的事件代码**：写一个
-`src/guard/<name>-guard.ts`，导出纯函数 `detect<Name>(exec, config)` 与一个薄壳
-`create<Name>Guard(options)`——后者把 `detect` 交给 `src/guard/shared.ts` 的
-`createGuard()`，接线、计数、审计与档位决策都由它统一提供。然后：
+加一整道新守卫同理，另加：写 `src/guard/<name>-guard.ts`（纯函数
+`detect<Name>` 加薄壳 `create<Name>Guard` 交给 `createGuard()`）；
+`src/config.ts` 加 `<name>Guard` 组，`enabled` 默认 `true`，每个叶子
+`.volatile()`；`src/index.ts` 两处——`activate()` 注册与
+`registrationSignature()` 加上该开关，漏掉后者面板切换会静默无效到
+重启；`client.js` 加面板分组并入 `tests/settings-schema.spec.ts` 的
+`REQUIRED` 清单（必须恰好相等）；同步 `tests/register.spec.ts` 与
+`tests/settings-register.spec.ts` 的监听器计数；本文模块地图加一行
+（机器校验的索引，不算散文同步）。新规则默认必须是 `ask`，
+`file-guard` / `secret-guard` 固定 `deny`。
 
-1. `src/config.ts` 加一组 `<name>Guard`，`.default({})`，`enabled` 默认 `true`；
-   每个叶子都要 `.volatile()`（面板能读写的唯一前提）。
-2. `src/index.ts` 两处：`activate()` 里
-   `if (config.<name>Guard.enabled.get()) registrations.push(...)`，
-   以及 `registrationSignature()` 里加上 `config.<name>Guard.enabled.get()`。
-   **漏掉后者是这类改动最典型的 bug**：面板里切换这个开关会静默无效，直到重启才生效，
-   因为运行期比较的签名里没有这一位。**不要新增任何 export**——`tests/register.spec.ts`
-   断言导出恰好是 `Config` / `apply` / `createRuntime` / `inject` / `name` 五个。
-3. `client.js` 加一个面板分组（`GROUPS` 与每条的 `FIELDS[].group` 都要写），
-   并入 `tests/settings-schema.spec.ts` 的 `REQUIRED` 列表——面板提供的项必须**恰好**等于
-   这份清单，多一项少一项都会让该 spec 变红。
-4. `locale/*.json` 加理由 key；若有档位，`ask` 的两份 `displayReason` 由 `createGuard()` 拼好。
-5. `tests/<name>-guard.spec.ts`，另加同步 `tests/register.spec.ts` 与
-   `tests/settings-register.spec.ts` 里的监听器与 effect 计数。
-6. `docs/SECURITY.md`（这道守卫保护什么、默认值为什么这样定）、`docs/CONFIGURATION.md`、
-   `docs/TRIGGERS.md`（哪一道监听器看什么）。
-7. `CHANGELOG.md` 的 `[Unreleased]`。
-
-新增**检查工具**或**触发器**同理，另外还要确认 `docs/TOOLS.md` / `docs/TRIGGERS.md`。
-新 key 加进字典后，`pnpm ci:checks` 会校验两份字典 key 对齐。
-
-## CI 会拦住什么
-
-`.github/workflows/ci.yml` 有两个 job。
-
-`verify`（ubuntu，Node 22）依次跑：`pnpm install --frozen-lockfile`、`typecheck`、
-`typecheck:tests`、`typecheck:client`、`lint`、对本次 PR 新增提交跑 `commitlint`、
-**对 PR 标题跑一次 `commitlint`**、`format:check`、`test`、`build`、`ci:checks`（带 `PR_TITLE`）。
-
-`commitlint.config.mjs` 给 dependabot 自己的提交开了一个 `ignores` 例外：它的正文是一行
-一个 release/commits 链接，宽到必然超过 `body-max-line-length`，而敲键盘的不是人。例外按
-**作者**收窄——标题匹配 `chore(deps): bump` **且**带 `Signed-off-by: dependabot[bot]`
-才跳过——而不是把整条规则的宽度放宽给所有人。手写的超宽正文照样被拒，两个方向都有测试
-守住：`tests/commitlint.spec.ts` 让真实的 dependabot 提交通过，同时让一份同样是 150 字的
-人工正文、以及只差那个 trailer 的同一份正文失败。一条「全都放过」的配置从这条 happy path
-上看同样是绿的，所以必须两个方向都钉住。
-
-**TypeScript 卡在 6.x，不是 7。** `typescript-eslint@8.72.1` 的 peer 范围是
-`typescript: ">=4.8.4 <6.1.0"`，装上 TS 7 之后 `pnpm lint` 在读到第一个文件之前就退出，报
-`typescript-eslint does not support TS 7.0`。这和 `tsconfig.json` 里那个 `types` 字段是两件
-事，别混：那个字段是为了在已装上的 TS 上取到 node 类型，这里的上界是为了让 `pnpm lint`
-能启动。`.github/dependabot.yml` 因此按版本区间（`>=7`）而不是 `semver-major` 跳过 ts 的
-升级提案——6.x 仍可被提，天花板跟着 linter 走。
-
-PR 标题单独校验，因为合并是 squash：落进 `main` 的提交信息就是标题，分支上的提交信息
-不会以任何形式留下来。只校验分支提交的话，唯一真正 seal 进历史的那段文本反而没人看。
-
-`floor`（windows-latest，Node 20）只跑 `install / typecheck / test / build`。它的存在是为了
-`engines.node >= 20` 这句声明：`verify` 跑当前 LTS，永远证明不了下限还在，而 Windows 的
-路径分隔符与大小写语义是这个仓库反复踩过的地方，两者都不该只在 `verify` 里被同一台
-Linux runner 掩盖。
-`main` 分支的保护规则要求 `verify` 这个检查通过、要求 PR、且禁止强制推送。
-job 声明了 `timeout-minutes: 10`（不声明就是 GitHub 的 360 分钟默认值，卡死的 run 会占用
-runner 六小时才报错），并按 ref 配了 `concurrency` 取消进行中的旧 run —— 实测一次 `verify`
-25–35 秒，10 分钟留了十几倍余量。
-
-`pnpm ci:checks`（`scripts/ci-checks.mjs`）跑一组不需要额外依赖的守卫：
-
-1. **两份 locale 字典的 key 集合完全一致**（递归扁平化后比较，嵌套对象藏不住）。
-2. **`dsh.bundle.patch` 指向的文件存在，且写进了 `package.json` 的 `files`** —— 后者漏了
-   的话补丁不会随包发布，而且没有任何报错，只表现为插件装上去不生效。
-3. **SKILL 两份语言的标题数量与层级顺序一致**（跳过围栏代码块：正文里的示例 PR 模板
-   含 `##` 行，那是示例文本不是章节）。
-4. **没有文档按编号引用开发阶段**（中文「第 N 阶段」与英文 `Phase N` 都算）——阶段只定义在
-   `.dev-docs/PROGRESS.md` 里，那份文件不发布，所以读者无法解析这种引用。
-5. **发布出去的入口文件存在且被 `files` 覆盖**（`lib/index.js`、`lib/index.d.ts`、`client.js`、
-   两份字典、两份 SKILL、补丁文件）。缺 `lib/` 说明没先 `pnpm build`。
-6. **成对镜像文件同改**：改动落在 `docs.mirrors` 某一组的一半上就失败，前提是另一半在仓库里
-   已经存在——全新项目第一次提交只有 `README.md`，没有 `README.en.md` 不是漏改。这同时覆盖了
-   不用 DSH 的贡献者——会话内的 `check_doc_sync` 对他们不生效。
-7. **版本三处对齐**：`package.json` 的版本与每个 git tag 在 `CHANGELOG.md` 里都必须有
-   对应标题。反方向（版本已有 tag）不查：tag 是发版动作，开着的发版 PR 里本来就还没有。
-8. **改动超过 500 行给警告**（不失败）：squash 合并把整个 PR 压成一个提交，一个分支里的
-   四件不相干的事会在合并那一刻丢掉结构，提交信息只描述第一件。
-9. **DSH 版本要求两处一致，且必须写成精确版本清单**：`engines.dsh` 与 `@deepseek-ai/dsh` 的
-   peer 值必须相同（DSH 先读 `engines.dsh`，有它就跳过 peer 检查，两份不一致时生效的是先
-   写的那份）；值还必须是一串由 ` || ` 连接的精确版本，出现范围符号（`>=`、`~`、`^`）
-   就失败——范围会宣称本插件没被加载过的版本也兼容。
-10. **`[Unreleased]` 的每条条目不超过 120 字**：发布页逐字抄这些条目，条目长度就是发布页
-    长度。已发布的段落是历史，不检查。
-11. **用户可见的改动必须触碰 `CHANGELOG.md`**：标题以 `feat:` / `fix:` 开头（含 `!` 与
-    `(scope)`）却没有改 changelog，判失败。只看路径时降为警告——内部重构属于 diff，不属于
-    changelog，硬拦只会教人写凑数条目。标题来自 CI 传的 `PR_TITLE`；本地跑没有标题，
-    按路径判。
-12. **`CHANGELOG.md` 底部的链接定义与版本号对齐**：每个已发布的标题都要有链接定义，且指向
-    `v<上一个版本>...v<本版本>`。复制上一条定义忘了改区间，渲染出来是一个能点开的、指向
-    错误 diff 的链接——这是唯一一种「看起来对」的坏结果。
-13. **英文面不得出现 CJK 字符**：`locale/en.json` 的全部值、`client.js` 里 `EN` 到 `ZH`
-    之间的块、以及 `src/` 的代码（注释除外）。这一条接在第 1 条后面：第 1 条只证明两份字典
-    的 key 一样多，不证明每条值待在它该待的语言里——把中文写进 `en.json` 的 key 上，
-    key 对齐照样通过，读者会在英文界面里看到中文。`src/` 放行注释是因为其中几条正是拿中文
-    标题当「配置值可以长这样」的例子（`CHANGELOG_CATEGORIES` 的中文写法）。
-14. **发布页模板的两半与收尾链接对得上**：`docs/PUBLISHING.md` 里的模板必须有中英两个
-    `<h3 id>` 锚点、指向同一个版本号，最后一行的 `Full Changelog:` 从 `CHANGELOG.md` 里
-    该版本的上一个版本比过来。发布页本身在 GitHub 上，仓库里能查的只有这份模板——模板留着
-    旧区间，发出去的就是一个能点开、指向错误 diff 的链接。
-15. **`package.json` 的三个仓库 URL 指向同一个仓库**：`repository.url`、`homepage`、`bugs.url`
-    解析出的路径逐字符相同。npm 的 provenance 用 `GITHUB_REPOSITORY` 拼声明里的仓库地址，
-    而 GitHub 的规范拼写是全小写——`Melosic` 会让 `npm publish` 回 `422 Failed to validate
-    repository information`，看起来像凭据错，实际是大小写。CI 里没有 `GITHUB_REPOSITORY`
-    时只比三个字段彼此一致。
-16. **发布页是一个仓库内文件，且中英两半条目数相同**：`docs/releases/v<本版本>.md` 必须存在，
-    必须有一对 `<h3 id="cn-v...">` / `en` 锚点且版本号对得上，不得残留 `TODO`（半个页面
-    没翻译看起来和翻译完的一样），不得出现 `/pull/数字` 链接（那是 PR 清单，不是发布页），
-    中文半页的条目数还必须不少于 `CHANGELOG.md` 该版本的条目数。发布页在**发布 PR 里**写，
-    所以这些都能在 tag 之前查出来。
-17. **`docs/ARCHITECTURE.md` 的模块地图与 `src/` 双向一致**：地图里每一行都要有对应文件，
-    `src/` 下每个 `.ts` 也都要有对应行。两个方向分别报错——多出来的行描述的是已删除或改名的
-    模块，少掉的行等于告诉读者这个模块不存在。**这条规则上线时地图已经落后四个文件**
-    （`approval-policy.ts`、`cwd.ts`、`pr-sections.ts`、`scope.ts`），四个都被 `index.ts`
-    直接 import，测试套件没发现，因为没有任何测试读那份地图。
-18. **文档链接可解析，且没有残留的合并冲突标记**：所有被 git 跟踪的 `.md` 里的相对链接
-    必须指向真实文件（外链与同文件锚点跳过），所有被跟踪的文本文件（跳过二进制）不得含
-    `<<<<<<<` / `>>>>>>>` / `=======` 行首标记。断链只有点进去才发现，冲突标记只在下一个人
-    打开文件时才发现，两者都能靠 CI 提前抓。
-
-CI 只校验 key 对齐，**不校验翻译正确性**——那条 key 在两种语言里语义是否一致，是人工审查项。
+新增检查工具或触发器同理：工具在本文清单加一行，参数写进工具定义
+本身，不另写参数表。
 
 ## 已知的坑
 
-- **`tsconfig.json` 不覆盖 `tests/`，但有独立的 `tsconfig.test.json`。** `pnpm typecheck`
-  检查发布出去的源码；`pnpm typecheck:tests` 用第二份配置把 `tests/` 也检查一遍——它同样不随包
-  发布，所以不进构建的 `rootDir`，但类型错误应该在 CI 里现形，而不是等到某条断言以奇怪的方式失败。
-  `scripts/` 是 `.mjs`，由 ESLint 覆盖，不在这两份配置里。CI 与 `pnpm ci:checks` 之外，
-  `prepublishOnly` 也跑这三个 typecheck。
-  **三份配置都显式写了 `types`。** 省略该字段曾经等于「把 `node_modules/@types` 下的
-  每个包都装进程序」，但那个行为本身是隐式的：TypeScript 7 把它去掉了，于是整个 node
-  类型环境一起消失，报出来的是 `Cannot find name 'node:fs'` 这种指向源码的假错误。
-  `tsconfig.client.json` 写 `[]` 也是同一个理由的反面——那一半是浏览器代码，
-  多装进一个 `@types/node` 会遮蔽工厂自己声明的参数。
-- **`client.js` 由 `tsconfig.client.json` 单独检查，那才是它唯一的编译期保障。** 它是手写的
-  浏览器 JS，任何构建都不经过它，`allowJs` + `checkJs` 配上 `client-env.d.ts` 里的宿主类型导入
-  才能把「宿主改了方法名」变成编译错误而不是空白面板。`noImplicitAny` 是**故意关**的：文件里没有
-  注解，打开它只会淹没真正的信号（被注入服务的属性形状）。要开就先给文件补注解。
-  `client-env.d.ts` 里声明 `LocaleNamespaceMap` 是本插件面板命名空间进入宿主类型表的唯一方式，
-  删掉它 `ctx.locale.register` 就会拒绝本插件自己的命名空间。
-- **`AGENTS.md` 只放稳定规则，不放进度。** 进度写 `.dev-docs/PROGRESS.md`（本机私有，
-  已被 gitignore）。`AGENTS.md` 每次会话都会被注入，里面每条过期状态都是常驻成本。
-- **`docs/SECURITY.md` 里 git-guard 与 husky 的分工不要混。** 前者管 DSH 会话里的模型行为，
-  后者管这个仓库自己的 git 行为，两者互不替代。
-- **`t()` 的占位符缺失时不会报错。** `createTranslator` 找不到参数时留下字面的 `{name}`，
-  所以漏传参数在测试里表现为断言失败，而不是运行时崩溃——出现 `{...}` 优先怀疑漏参数。
-- **`ask` 在没有 `approval` 服务的 profile 里会退化成拒绝。** 这是宿主行为，不是插件缺陷；
-  排查「为什么问了却没弹窗」时先确认 profile 是否装了审批能力。
-- **DSH 版本有两处，方向不能一致漂移。** `peerDependencies` 的版本清单是「哪些运行时能装」，
-  `devDependencies` 的三个精确版本是「CI 跑在哪」。测试跑通一个新版本**不是**从清单里
-  删旧版本的理由：删了之后，还留在旧版本上的用户要么装不上、要么装上了在启动时被禁用
-  并看到一行说明（见 `docs/PUBLISHING.md` 第 6、8 条），而默认渠道往往比 `next` 渠道
-  落后一截。升级开发基线、往清单里加版本的最小步骤写在 `docs/PUBLISHING.md` 第 6 条末段。
-- **本机 `~/.npmrc` 的 `minimum-release-age=1440` 会挡住刚发布不到一天的版本。** 注意它来自
-  **用户级** npmrc，不是仓库里那份（仓库 `.npmrc` 只有 `auto-install-peers` /
-  `strict-peer-dependencies` / `resolution-mode`，故意不含年龄门槛）。它只拦**解析**
-  （`pnpm add` / 无 frozen 的 `pnpm install`），不拦 `pnpm install --frozen-lockfile` 的下载，
-  所以 CI 不受影响。本地要装新版本时在命令行加 `--config.minimumReleaseAge=0`，不要改任何一份
-  `.npmrc`——用户级那份是你自己的供应链防护，仓库那份对所有贡献者生效。
-  用 `pnpm config get minimum-release-age` 确认本机处于哪种状态。
+- `ask` 在没有 `approval` 服务的 profile 里退化成拒绝，是宿主行为。
+  排查「问了却没弹窗」先确认 profile 是否装了审批能力。
+- DSH 版本写两处，方向不能漂移：`peerDependencies` 的精确版本清单是
+  「哪些运行时能装」，`devDependencies` 是「CI 跑在哪」。测试跑通新
+  版本不是从清单删旧版本的理由。升级步骤见
+  [PUBLISHING.md](PUBLISHING.md)。
+- 本机 `~/.npmrc` 若有 `minimum-release-age`，会挡住刚发布不到一天的
+  版本的解析，不挡 `--frozen-lockfile` 下载，CI 不受影响。本地装新
+  版本用命令行 `--config.minimumReleaseAge=0`，不要改任何一份
+  `.npmrc`。用 `pnpm config get minimum-release-age` 确认本机状态。
+- `src/shell.ts` 改动同时影响触发器与守卫，`src/checks.ts` 被触发器
+  与命令共用，不要只改一侧、只测一侧。
+
+## 文档防反弹规则
+
+- 一个事实只写在一处，其他地方链接过去，不复述。写之前先找它现在
+  住在哪份文档；找不到再决定归谁。
+- 一份文档回答一个问题、服务一个读者：README 给用户，规范给其他
+  仓库里的 agent，CONFIGURATION 查表，SECURITY 讲边界，本文给
+  贡献者，PUBLISHING 只给发版的人。答不上「读者是谁、问题是什么」
+  的内容不进文档。
+- 新增文档须说明读者是谁、回答什么问题、为何不能并入现有文档；
+  能加一节解决的不新增文件。原则上新增一份，要合并或删除一份旧的。
+- 机器可校验的事实不写散文：配置默认值以 `src/config.ts` 为准，
+  模块地图由 CI 双向校验，token 数字现跑脚本，工具参数以工具定义
+  为准，CI 检查清单以脚本头注释为准。文档只留一句说明和命令。
+- 先说做什么，理由和例外放后面；例外进表格，不进正文长段。规范
+  除外，理由是规范的一部分。
+- 删掉一句话读者不会做错事的，就删。文字写平实，不写口号。

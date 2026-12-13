@@ -211,7 +211,7 @@ describe('src/triggers/pre-commit.ts', () => {
 
   it('does not block a code change that only skipped its documentation', async () => {
     // Missing docs and a missing CHANGELOG entry are advisories, not blockers:
-    // `docs/TRIGGERS.md` documents that a change like this warns and proceeds.
+    // `docs/SECURITY.md` documents that a change like this warns and proceeds.
     // The advisory itself is asserted where it is produced.
     expect(checkDocSync({ files: ['src/a.ts'] }, Config({}), t).warnings).not.toEqual([])
 

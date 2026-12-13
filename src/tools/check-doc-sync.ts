@@ -9,7 +9,7 @@ import { renderCheck } from './result.js'
 
 // Documentation sync. Only two things here are mechanical enough to block a
 // change: a paired file that was left behind, and a repository-wide rule. "This
-// code change ought to be described in ARCHITECTURE.md" is an editorial
+// code change ought to be described in DEVELOPMENT.md" is an editorial
 // judgement, so it is reported as a warning the author can dismiss.
 
 /** What the doc-sync rules judge: the paths a change touches, plus the paths already on the branch. */

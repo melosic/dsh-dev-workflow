@@ -1,376 +1,312 @@
-# 安全策略
+# 安全与触发
 
-本文件说明本插件在安全上做了什么、没做什么，以及为什么默认值是现在这些值。
+本文件说明插件在何时介入、五道守卫各判定什么、默认值是什么，以及哪些路径它看不见。字段的完整定义见 [CONFIGURATION.md](CONFIGURATION.md)，判定细节以 `src/guard/`、`src/triggers/` 的实现和对应测试为准。
 
-一句话原则：**安全默认，显式确认，最小权限。**
+本插件不是安全边界。它只在 DSH 会话的工具调用路径上降低事故概率；关掉插件、换终端、直接调 git 都能绕过。会话外的提交由 `.husky/` 与 commitlint 校验，合并门槛由 GitHub 分支保护负责。
 
-## 三句话的范围
+## 默认状态
 
-| 说法 | 实际含义 |
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| `mode` | `on` | 启动时为 `off` 则不注册工具、技能、命令与监听器；设置面板的标记路由仍注册，以便在关掉时也能标记仓库 |
+| `scope` | `all` | `marked` 时只在项目根有 `.dsh/dev-workflow.yml` 的仓库介入；标记文件只看是否存在，不读内容 |
+| `enableOwnTrigger` | `true` | 管提交、PR、发版三个约定触发器；关掉不影响五道守卫 |
+| 五道守卫的 `enabled` | 均为 `true` | 各自独立开关，关掉一道不影响其余 |
+| 可配置档位 | 均为 `ask` | 没有任何一项默认 `allow`；`deny` 只来自配置显式写入，或 file-guard、secret-guard 的固定档位 |
+| `gitGuard.rememberApproved` | `false` | 开启后本会话内同一调用批准过一次不再问；只影响 `ask`，`deny` 照常拒绝 |
+| `secretGuard.genericHighEntropy` | `false` | 无前缀高熵字符串的识别，见 secret-guard 一节 |
+| `audit.enabled` / `audit.path` | `true` / `.dev-docs/audit-log.jsonl` | 见审计一节 |
+
+`scope: marked` 按会话当前工作目录向上找项目根（最近的 `.git`）判定；会话中途 `cd` 会改变判定结果。`/dev-workflow mark` / `unmark` 写入或删除标记文件，`/dev-workflow status` 显示当前仓库是否在范围内。
+
+## 介入点与判定顺序
+
+八个监听器都挂在 `tools/pre-execute` 上，在工具派发前运行。DSH 没有「PR 即将创建」或「即将发版」事件，因此三个约定触发器与守卫一样，从执行动作的那条 shell 命令行识别。注册顺序固定：
+
+1. 约定触发器：提交前、PR 前、发版前（`enableOwnTrigger` 管辖）；
+2. git-guard、outward-guard、command-guard、file-guard、secret-guard。
+
+`tools/pre-execute` 是 waterfall：先注册的在外层，先看到调用、最后决定结果，`next()` 返回内层决定。汇总规则如下：
+
+- 内层返回 `cancel` 时原样透传，不追加判断；调用信号已中止时返回 `cancel`。
+- 内层返回 `deny` 时，约定触发器保留该拒绝，只把自己的发现追加进拒绝理由；守卫的 `ask` 不覆盖内层 `deny`，守卫自己的 `deny` 则作为最终决定返回。
+- 内层返回 `ask` 时，约定触发器先完成自己的判定，再把发现并入那一问：`reason` 带完整清单，`displayReason` 追加一行说明回答该问同时回答本项检查。不重复提问，也不跳过检查。
+- 同一道守卫内部多项命中时按 `deny > ask > allow` 取最严一条，同级取先入列者。git-guard 的每一项命中都计数并审计；其余守卫只计数并审计最终取中的那一项。被配置放宽为 `allow` 的命中同样计数、审计，状态行单独标出「已放行」。
+- 约定触发器只返回 `ask`，不返回 `deny`：提交信息或 PR 描述不规范是作者可明知的取舍。只有配置显式写了 `deny` 的守卫策略、以及固定 `deny` 的两道守卫会真正拒绝。
+
+审批策略为 `never` 时，插件不返回没人会回答的 `ask`，改为自己 `deny`，理由中说明没有人被问到及放行路径。读不到策略或没有会话时维持 `ask`。宿主没有审批服务时，`ask` 由宿主降级为拒绝，操作被拦下而非静默放行。
+
+五道守卫共用 `src/guard/shared.ts` 的 `createGuard()` 接线、计数、审计与档位决策，各自只提供识别函数。审批提示的 `displayReason` 同时给出 `en` 与 `zh` 两份，每份用对应翻译器重新判定生成；中文键必须是字面 `zh`。`reason` 使用插件当前语言，带完整发现清单，供模型读取。
+
+### 命令行词法
+
+判定只读命令文本，不执行 shell。`src/shell.ts` 是唯一的词法层，触发器与守卫共用：
+
+- 按引号、转义切词，`&&`、`||`、`;`、`|`、`&`、换行分段，每段独立判定；引号里的 `git commit` 只是字符串，不算提交。
+- 跳过前导 `VAR=value` 赋值与包装词（`sudo`、`doas`、`env`、`nohup`、`command`、`exec`、`time`、`npx` 及限流器 `timeout`、`nice`、`stdbuf`、`ionice`、`watch`，含各自的带值选项与 `timeout` 的时长参数），取程序名 basename。
+- `sh`、`bash`、`zsh`、`dash`、`ksh`、`ash` 的 `-c` 参数（含 `-lc` 等组合写法）与 `npx -c` / `--call` 的脚本递归解析；`$(...)` 与反引号内的命令同样递归解析。
+- `git` 调用跳过 `-C`、`-c`、`--git-dir` 等带值全局选项后取子命令；`gh` 调用跳过 `-R` / `--repo` / `--hostname` 等全局选项后取组与动词。
+- 每个词保留「是否为字面文本」的信息：单引号内是字面文本；含 `$(...)`、`${...}`、反引号或裸 `$var` 的值要在 shell 展开，插件看不到最终字面量，相关规则不判定，并在结论中以 warning 说明未判定，不冒充查过且通过。
+
+### 同一问题只问一次
+
+去重状态只在内存（`src/state.ts`），不落盘，插件重启后清空，跨会话重新提示。键为会话、检查类型（`commit` / `doc` / `pr` / `release`）与目标指纹（FNV-1a）：提交用信息或命令文本，文档用变更文件集，PR 用标题（无标题时用描述，再退回命令文本），发版用版本号（无版本号时用命令文本）。单会话最多记 512 个目标、最多 32 个会话，超出淘汰最久未用者。
+
+只在批准（`allowed-once`）后记入。拒绝、取消、`never` 策略下自拒、没有审批通道，都不记入，同一命令再跑仍会被问。拒绝时返回插件自己的 `deny` 并带发现清单，不透传宿主的通用拒绝文本。`/dev-workflow status` 显示最近一次检查结果、守卫命中次数与审计状态。
+
+`rememberApproved` 开启时，git-guard 与 outward-guard 共用批准记忆，按工具名与完整参数的指纹判定「同一调用」；参数有任何不同即重新提问。
+
+## git-guard
+
+判定破坏性 git 操作。只看 `command` 字段的命令行。八个策略键默认均为 `ask`：
+
+| 操作 | 策略键 |
 | --- | --- |
-| 默认安全 | 危险操作的默认动作是 `ask`，**没有任何一项默认 `allow`**；插件关掉时零常驻、零介入 |
-| 显式确认 | 命中危险操作时走审批提示，由人决定；宿主没有审批能力、或本会话审批策略为 `never` 时，拒绝由插件自己给出并说明原因（见 [docs/CONFIGURATION.md](CONFIGURATION.md#权限策略为-never-时会发生什么)） |
-| 最小权限 | 插件不读敏感文件、不执行 git 以外的程序、不联网，落盘的唯一内容是脱敏后的审计记录 |
+| `push --force` / `-f` / `+refspec` / `--mirror` | `gitGuard.forcePush` |
+| `reset --hard` | `gitGuard.hardReset` |
+| `rebase`（见下方例外） | `gitGuard.rebase` |
+| `commit --amend` | `gitGuard.amend` |
+| `branch -D` / `branch --delete --force`；`push --delete` / `-d` / `--prune` / `:refspec`；`tag -d` / `--delete`；`update-ref -d` / `--delete` | `gitGuard.branchDelete` |
+| `clean -f` / `--force`；`gc --prune=now` / `--prune=all` | `gitGuard.cleanForce` |
+| `checkout -- <path>` / `checkout .` / `checkout ./`；`restore <path>` / `restore .`；`checkout` / `restore` / `switch` 带 `--force`、`--discard-changes` 或 `-f`；`stash drop` / `stash clear` | `gitGuard.checkoutDiscard` |
+| 任意 git 子命令带 `--no-verify` | `gitGuard.noVerify` |
 
-五道守卫各管一类事故：git-guard 管**能重做但丢了很贵**的破坏性 git 操作，outward-guard 管
-**本机没事、但别人立刻就看得见**的对外动作，command-guard 管**不可逆**的 shell 命令，
-file-guard 管**不该被读**的路径，secret-guard 管**发出即泄漏**的凭据。
-五者的档位不完全相同，理由见下。
+判定规则：
 
-## git-guard 保护什么
+- 短选项按字母匹配（`-fd` 含 `f`）；长选项不参与短选项匹配。
+- 单独的 `--force-with-lease`（含 `--force-with-lease=<ref>`）不算强推；与 `--force`、`-f`、`+refspec` 同时出现时仍按强推判定。强推命中的理由第二行附改用 `--force-with-lease` 的建议。
+- `rebase --continue` / `--abort` / `--skip` 不命中；带 `--exec` 或 `-x` 的 `rebase` 也不命中——这是已知边界，见「看不见什么」。
+- `restore --staged` / `-S` 不命中；`restore --source=<非 HEAD>` 不命中。
+- `reset --soft`、`clean -n`、`branch -d`、`checkout <branch>` 不命中。
+- `--no-verify` 与操作同现时两项都计数、审计；同级时操作先入列，理由报操作。
+- `cleanForce` 与 `hardReset` 是独立策略键：前者删未跟踪文件，后者丢已跟踪改动。
+- `noVerify` 默认 `ask` 而非 `deny`：它是钩子出错时的逃生通道，确认的意义是让操作者知道自己在跳过什么。
 
-| 操作 | 策略键 | 默认 | 为什么危险 |
-| --- | --- | --- | --- |
-| `git push --force`（含 `-f`、`+refspec`） | `forcePush` | `ask` | 重写远端历史，可能丢掉他人提交 |
-| `git reset --hard` | `hardReset` | `ask` | 永久丢弃未提交改动 |
-| `git rebase` | `rebase` | `ask` | 重写历史（已推送的分支上尤其） |
-| `git commit --amend` | `amend` | `ask` | 改写已发布的提交 |
-| `git branch -D` / `--delete --force` / `push --delete` | `branchDelete` | `ask` | 丢掉只存在于该分支的提交 |
-| `git clean -f` | `cleanForce` | `ask` | 永久删除未跟踪文件 |
-| `git checkout -- <path>` / `checkout .` / `restore <path>` | `checkoutDiscard` | `ask` | 丢弃未暂存的改动 |
-| `--no-verify` | `noVerify` | `ask` | 跳过保护仓库的钩子 |
+## outward-guard
 
-判定细节与实测用例见 [docs/TRIGGERS.md](TRIGGERS.md)。
+判定本机可回退、但离开本机即被他人看见的动作。只看 `command` 字段。五项默认均为 `ask`，不默认 `deny`：要的是同意，用户批准后命令原样放行。
 
-### 更严者胜
-
-一条命令行可能同时命中多项。判定按 `deny > ask > allow` 取最严的一条——**别人的策略比自己的严
-时绝不削弱它**。唯一的覆盖方向是「自己 `deny` 对上上游 `ask`」时返回自己的 `deny`，
-因为拒绝一个已经在被质疑的调用不会让情况变坏；反方向（把上游的 `deny` 变成 `ask`）永远不会发生。
-
-约定触发器收到上游的 `deny` 时同样不改判，只把自己的发现追加进那段拒绝理由——决定还是上游的，
-模型读到的是完整清单。审批策略为 `never` 时这是唯一还会开口的位置：`ask` 在发出前就被改写成
-`deny`，「并入提问」无处可并。
-
-上游返回 `cancel`（调用已中止）时原样透传，不做任何判断。
-
-## 默认值的理由
-
-**`noVerify` 默认 `ask`，不默认 `deny`。** `--no-verify` 是钩子本身出错时的逃生通道
-（紧急修复、钩子误报、CI 阻塞下的止损）。默认 `deny` 会在最需要它的时候切断它，
-而人一旦发现逃生通道被锁，下一步往往是绕过整个插件。给它 `ask` 的意义是
-「让人知道自己在跳过什么」。
-
-**`rebase` 默认 `ask`，不默认 `allow`。** rebase 会重写历史。在本地未推送的分支上它完全
-正常，在已推送的分支上则会让别人的 clone 失效——而这正是插件无法判断的事，所以交给确认。
-
-**`cleanForce` 不复用 `hardReset`。** 两者丢弃的东西不同：`reset --hard` 丢的是已跟踪文件的
-改动，`clean -f` 删的是未跟踪文件——后者更可能是「还没进版本控制的新工作」，
-需要独立决策。
-
-**裸 `--force` 会附带改用 `--force-with-lease` 的建议。** `--force-with-lease` 在覆盖一个
-你尚未看到的提交时会失败，正是我们想避免的事故。建议出现在理由的第二行，
-让「有没有更安全的写法」和「要不要继续」在同一个提示里被回答。
-
-## outward-guard 保护什么
-
-前一道守卫防的是「东西丢了」。这一道防的是另一个错误：**在本机完全可回退，但离开本机的那一刻
-其他人就看得见。** 一个还没等到用户点头就先推送、打标签、开 PR、开 issue 或发版的 agent，说的正是
-「你已经同意了」——而用户并没有。
-
-| 动作 | 策略键 | 默认 | 为什么需要确认 |
-| --- | --- | --- | --- |
-| 任意 `git push`（不只强推） | `outwardGuard.push` | `ask` | 分支以用户的名义出现在远端 |
-| `git tag <name>`（建标签，不是读标签） | `outwardGuard.tag` | `ask` | 标签是公开标记，别人据此开始构建 |
-| `gh pr create`，以及 `merge`、`close`、`reopen`、`review`、`edit` | `outwardGuard.pullRequest` | `ask` | 创建是请人审查；合并是把分支放进别人据此构建的那一条 |
-| `gh issue` 的写操作（`create`、`comment`、`close` 等） | `outwardGuard.issue` | `ask` | 在仓库里公开挂出一条报告，别人会读到 |
-| `npm publish` / `pnpm publish` / `yarn publish` / `yarn npm publish` / `bun publish` | `outwardGuard.publish` | `ask` | 所有安装该包的人都看得见，且无法撤回 |
-
-**五项默认全是 `ask`，不是 `deny`。** 这是本插件里唯一一道「本机不会丢任何东西」的守卫，
-要的是同意而非阻拦：用户点头，命令原样放行。写 `deny` 会把「先问一句」变成「此路不通」，
-而这条路上的动作本来就是正常工作的一部分。
-
-**强推同时命中两道守卫。** `git push --force` 既是对外动作、又是破坏性操作，理由由更严者胜出：
-`gitGuard.forcePush` 的解释盖过 `outwardGuard.push`。判定与实测见 [docs/TRIGGERS.md](TRIGGERS.md)。
-
-**上表是全部覆盖面，不是「对外动作」的全集。** 两个同类的动作不在里面：
-
-- `gh release create` / `gh release edit`：发布页同样是公开文本，但标签已经由上一行守着，
-  再挡一次只是同一个决定问两遍，所以没做。它默认不被拦截。**现在这一条比过去更要紧**：
-  发布页改由会话里的 agent 用本机 `gh` 建（见 [docs/PUBLISHING.md](PUBLISHING.md) 第七步），
-  于是它成了一个 agent 真的会执行的对外动作，而守卫看不见它——签名走的是操作者的登录。
-  仍然不拦，理由是发布页的内容来自仓库里那个已经 review 过的文件，agent 只负责抄。
-- `gh api` 的任何写操作（`-X PATCH` / `-X DELETE` / `-X POST`）：这个口子能把上面每一项
-  都绕过去，也能改仓库设置本身（例如 `delete_branch_on_merge`）。没做不是因为等价，
-  而是因为它不是一个可以按词分类的动词——路径才是语义所在，而本守卫只读命令行的词。
-  插件也从不往仓库里写东西：仓库设置归所有者，不归 agent。
-- 在 GitHub Actions 里跑的 `npm publish`（`.github/workflows/release.yml`，由 `v*` 标签触发）：
-  它发生在 CI 里，不在任何 DSH 会话中，插件的钩子看不到它。这道发布由工作流自己的
-  「tag 与 `package.json` 版本一致」门禁和 provenance 负责，与本插件无关。
-
-## command-guard 保护什么
-
-命中以下形状的 shell 命令，默认 `ask`（`commandGuard.dangerousShell`）：
-
-| 形状 | 为什么危险 |
+| 动作 | 策略键 |
 | --- | --- |
-| `rm -rf /`、`rm -fr /*`、`rm -Rf ~`、`rm -rf .`、`rm -rf ~/*`、`rm -rf //` | 递归删除落在文件系统根或整个家目录上（含它们的内容），没有回收站 |
-| `rm -rf C:\`、`rm -rf C:/*` | 同一个动作的 Windows 写法；`C:`、`C:/`、`C:\` 是同一个位置 |
-| `del /f /s /q C:\`、`rd /s /q C:\`、`Remove-Item -Recurse -Force C:\` | cmd 与 PowerShell 的递归删除，目标同样是盘根 |
-| `Remove-Item -Recurse -Force $env:USERPROFILE`、`%USERPROFILE%` | 家目录，两种平台的取值语法都按大小写不敏感比较 |
-| `format C:`、`Format-Volume`、`Clear-Disk -RemoveData`、`diskpart` | 整卷擦除，不经过文件系统，也不可逆 |
-| `mkfs` / `mkfs.ext4` / `mkfs.xfs` | 这个程序存在的唯一目的就是抹掉一个文件系统 |
-| `dd if=… of=/dev/sda`、`dd if=/dev/sda` | 裸写（或裸读）块设备，写错盘号即不可逆 |
-| `cat image.iso > /dev/sda` | 重定向直写块设备，同上 |
-| `:(){ :|:& };:` | fork 炸弹，拖垮整机会话 |
-| `chmod -R 777 /`、`chmod -R 777 /etc` | 递归开放系统目录权限，等于取消权限模型 |
+| 任意 `git push`（`--dry-run` / `-n` 除外） | `outwardGuard.push` |
+| `git tag <name>` 建标签（读标签的 `-l` / `-d` / `-v` 等不算） | `outwardGuard.tag` |
+| `gh pr create`，及 `gh pr` 的写动词（`merge`、`close`、`reopen`、`review`、`edit` 等；`list`、`view`、`status`、`diff`、`checks` 与帮助不算） | `outwardGuard.pullRequest` |
+| `gh issue` 的写动词（`create`、`comment`、`close`、`edit`、`transfer` 等；`list`、`view`、`status` 与帮助不算，裸 `gh issue` 不算） | `outwardGuard.issue` |
+| 发布命令（默认 `npm` / `pnpm` / `yarn` / `bun` 的 `publish`，含 `yarn npm publish`；`--dry-run` / `-n` 除外） | `outwardGuard.publish` |
 
-**普通删除放行**：`rm build.log`、`rm -rf node_modules`、`rm -rf ./dist`、`rm -rf /tmp/build`、
-`Remove-Item -Recurse ./build` 都不命中——判定看的是**目标**（根、家目录、`.`、`..`、`*`，
-或 `/` 下单段系统目录），不是 `-rf` 本身。判定的实现直接复用 `src/shell.ts` 的词法切分，
-不另写一层 shell 解析。
+识别复用触发器的同一份判定（`detectRelease`、`detectPullRequest`、`detectPullRequestChange`、`detectIssue`），「什么算发版」只有一个答案。发布程序名单来自 `releaseCheck.publishers`，改名单同时改变发版检查与本守卫的覆盖面。强推同时命中 git-guard 与本守卫，理由由更严者胜出，同级时 git-guard 先入列。
 
-**目标被替换占位时宁可问一次。** `rm -rf $(cat list)` 的目标不在命令行上，
-词法层会把它拆成独立的命令段，因此这一段递归删除**一个操作数都没有**——那既可能是笔误，
-也可能是目标没露出来。这种情况同样命中，理由与根目录删除相同：一次问答比一次静默删除便宜。
+以下对外动作不在覆盖面内：`gh release create` / `edit`、`gh api` 的写操作、CI 中运行的发布。见「看不见什么」。
 
-**命令行全文不进任何输出。** 理由里只有命中的形状名（如 `rm -rf`），这是命令里唯一
-可以安全复述的部分。同理 `echo "rm -rf /"` 这类只是**提到**命令的调用不会命中——
-判定看的是程序名，不是字符串内容。
+## command-guard
 
-## file-guard 保护什么
+判定不可逆的 shell 命令。只看 `command` 字段，单一策略键 `commandGuard.dangerousShell`，默认 `ask`。理由只给出命中的形状名，不复述命令行全文；只是提到命令的字符串（如 `echo "rm -rf /"`）不命中，判定看程序名。
 
-DSH 没有「读文件前」事件，因此 file-guard 与本仓库其余守卫一样挂在 `tools/pre-execute` 上，
-从**调用自身的参数**里取路径，任何情况下都不打开文件。
-
-| 默认 `noRead` | 覆盖范围 |
+| 形状 | 判定 |
 | --- | --- |
-| `.env` | 该文件本身及其变体（`.env.local`、`.env.production`）——但 `.env.example`、`.env.sample`、`.env.template`、`.env.dist`、`.env.defaults` **除外**：它们按惯例不含真实凭据，且是仓库里最需要被读的文件之一 |
-| `.ssh/id_rsa` | 任意深度：`/home/x/.ssh/id_rsa` 同样命中 |
-| `*.pem`、`*.key`、`*.p12` | 证书与私钥材料，按扩展名 |
-| `credentials/` | 云 SDK 的默认凭据目录及其中的每个文件，连同同名的裸文件 |
-| `.npmrc` | 常含 `_authToken` |
-| `secrets/` | 该目录及其下一切 |
+| 递归删除：`rm`、`rmdir`、`rd`、`del`、`erase`、`Remove-Item`、`ri`、`delete-item`、`srm` | 须带递归标志（`-r` / `-R`、`--recursive`、`-Recurse`、cmd 式 `/s`），且目标危险（见下）；递归删除没有操作数（如目标被 `$(...)` 拆走）同样命中 |
+| `find <根> -delete` / `-exec` 等、`xargs` 委托 `rm`、`rmdir`、`shred`、`unlink` | 按委托的程序与根目录判定；无根目录时递归即命中，有过滤条件时只认根与家目录 |
+| 整卷擦除：`format`、`Format-Volume`、`Clear-Disk`、`Initialize-Disk`、`diskpart`、`mkfs` / `mkfs.*` | `format` 等须带盘符或 `-RemoveData` / `-Force` / `-Full` 类标志；`diskpart` 与 `mkfs*` 直接命中 |
+| `dd if=` / `of=` 指向块设备；重定向直写块设备 | 设备为 `sd*`、`hd*`、`vd*`、`nvme*n*`、`mmcblk*`、`disk*`、`loop*` |
+| fork 炸弹 `:(){ :|:& };:` | 按形状匹配 |
+| `chmod -R` 加 `777` 类权限（`777`、`a+rwx`、`+rwx`） | 目标须为危险目标 |
+| shell `-c` 嵌套超过 4 层 | 直接命中，不再深入解析 |
 
-路径来自每个工具真实的参数字段（`file_path`，`grep` 的 `path`/`include`，`glob` 的 `pattern`/`path`，
-以及 shell
-命令里**已知读取程序**（`cat`、`grep`、`rg`、`Get-Content` 等）的操作数——所以
-`cat .env` 会被拦，而 `echo "add .env to gitignore"` 不会。`grep` 的第一个自由词是**搜索表达式**
-而不是路径（`grep -rn credentials .` 是在找那个词，不是要读名为 `credentials` 的文件），
-所以它不参与路径匹配；路径只看它后面的其余操作数。
+危险目标指：`/`、`/*`、`//`、`~`、`$HOME`、`${HOME}`、`$env:USERPROFILE`、`%USERPROFILE%`、`%HOMEPATH%`、`.`、`..`、`*`、`./*`、`../*`、盘根（`C:`、`C:/`、`C:\` 等价），以及 `/` 或盘根下单段系统目录（如 `/etc`、`C:/Windows`），含上述目标的 `/*` 形式。
+普通删除不命中：`rm build.log`、`rm -rf node_modules`、`rm -rf ./dist`、`rm -rf /tmp/build` 均放行。判定看目标，不看 `-rf` 本身。
 
-**同一路径的不同写法都算同一个文件。** 引号（`cat ".env"`、`cat .e''nv`）由 shell 词法器先
-拆掉；POSIX 下引号外的反斜杠是转义符，`cat .\env` 与 `cat .env` 读的是同一个文件，所以它在
-Linux/macOS 上按去掉反斜杠后的路径再匹配一次。Windows 上反斜杠是路径分隔符而不是转义符，
-同一写法指向的确实是另一个文件，因此那里不做这个二次匹配——否则 `.\env` 会被误判成 `.env`。
+## file-guard
 
-**这一道默认 `deny` 而不是 `ask`，与其他守卫不同。** 审批提示必须展示那条路径本身，
-而那正是这条规则要挡住的东西——一个会问「要读取 `/repo/.env` 吗」的守卫，已经把路径
-送进了模型上下文。拒绝的理由里给出文件名与命中规则（`security.sensitive_file_blocked`
-带 `{file}` 与 `{rule}`），足以让人换用环境变量读取或让用户只粘贴需要的那一段。
+判定工具参数中是否指名敏感路径。固定 `deny`，没有档位字段；关闭方式是 `fileGuard.enabled: false` 或 `fileGuard.noRead: []`。只比对路径字符串，任何情况下不打开文件。
+拒绝理由给出命中的路径与规则（`security.sensitive_file_blocked` 的 `{file}` 与 `{rule}`），并提示改从环境变量读取或让用户只提供需要的部分。默认 `deny` 而非 `ask`，是因为审批提示必须展示路径本身，而那正是要挡住的东西。
 
-## secret-guard 保护什么
+默认 `noRead` 共八项：
 
-扫描**每一次**工具调用的全部参数（不只是 shell 命令）：把凭据写进源码文件与敲进命令行
-一样是泄漏。识别十八种有固定形状的凭据：
+| 模式 | 覆盖范围 |
+| --- | --- |
+| `.env` | 本身及变体（`.env.local`、`.env.production`）；`.env.example`、`.env.sample`、`.env.template`、`.env.dist`、`.env.defaults` 除外 |
+| `.ssh/id_rsa` | 任意深度，含绝对路径 |
+| `*.pem`、`*.key`、`*.p12` | 按扩展名，任意深度 |
+| `credentials/`、`secrets/` | 目录本身、其中一切，及同名裸文件 |
+| `.npmrc` | 任意深度 |
 
-| 模式 | 例子形状 |
+匹配规则：`*` 不跨 `/`；含 `/` 的模式在任意深度匹配；以 `.` 开头且无 `*` 的模式覆盖其点号变体（示例后缀除外，见上表）。Windows 上路径大小写不敏感比较。
+
+路径来源：已知工具的真实参数字段（`read` / `read_image` / `edit` / `write` 的 `file_path`，`glob` 的 `pattern` / `path`，`grep` 的 `path` / `include`，以及 `read_file`、`read_files`、`write_file`、`edit_file`、`apply_patch` 的 `path` / `file_path` / `paths` / `files`）；
+未知工具只看名为 `path`、`paths`、`file`、`files`、`file_path`、`file_paths` 的字段。shell 命令中只取已知读取或搬运程序（`cat`、`grep`、`rg`、`Get-Content`、`cp`、`tar`、`curl`、`dd` 的 `if=` / `of=` 等）的操作数，`xargs` 委托的程序递归判定，`sh -c` 内部同样判定。
+`grep`、`sed`、`awk` 等的第一个自由词是表达式而非路径，不参与匹配；因此 `cat .env` 被拦，`echo "add .env to gitignore"` 与 `grep -rn credentials .` 不被拦。
+
+同一路径的不同写法按同一文件判定：引号由词法层拆掉（`cat ".env"`、`cat .e''nv`）；非 Windows 平台上再按去掉反斜杠后的路径匹配一次（`cat .\env` 与 `cat .env` 等价），Windows 上反斜杠是分隔符，不做这一步。
+
+## secret-guard
+
+扫描每一次工具调用的全部参数（递归进入数组与对象，最深 32 层），不只 shell 命令。固定 `deny`，不可配置档位；关闭方式是 `secretGuard.enabled: false`。识别十八种有固定形状的凭据：
+
+| 模式 | 形状 |
 | --- | --- |
 | AWS access key | `AKIA` + 16 位大写字母数字 |
-| AWS secret access key | `aws_secret_access_key` 后跟 40 位 `[A-Za-z0-9/+=]`——它没有自己的前缀，只会以「名字 + 值」的形式出现 |
-| GitHub token | `ghp_` / `gho_` / `ghs_` / `ghr_` + 16 位以上 |
+| AWS secret access key | `aws_secret_access_key` 后跟可选引号与 40 位 `[A-Za-z0-9/+=]` |
+| GitHub token | `gh[pors]_`（即 `ghp_`、`gho_`、`ghs_`、`ghr_`）+ 16 位以上 |
 | GitHub fine-grained token | `github_pat_` + 20 位以上 |
-| Slack token | `xoxb-` / `xoxp-` / `xoxa-` / `xoxr-` / `xoxs-` |
+| Slack token | `xoxb-` / `xoxp-` / `xoxa-` / `xoxr-` / `xoxs-` + 10 位以上 |
 | npm token | `npm_` + 36 位字母数字 |
 | GitLab token | `glpat-` + 20 位以上 |
-| OpenAI key | `sk-` + 20 位以上（20 位的下限是为了不误伤 `sk-learn` 这类词） |
-| Anthropic key | `sk-ant-` + 20 位以上；排在 `sk-` 之前，否则会被报成上个服务 |
-| Stripe secret key | `sk_live_` / `rk_live_` + 16 位以上；测试键故意不列，它不守钱 |
-| Google API key | `AIza` + 35 位定长 |
+| Anthropic key | `sk-ant-` + 20 位以上（排在 OpenAI 之前判定） |
+| OpenAI key | `sk-` + 20 位以上（下限避免误伤 `sk-learn` 类词） |
+| Stripe secret key | `sk_live_` / `rk_live_` + 16 位以上；测试键不列 |
+| Google API key | `AIza` + 35 位 |
 | SendGrid key | `SG.` + 22 位 + `.` + 22 位 |
 | Twilio API key | `SK` + 32 位小写十六进制 |
-| JWT | `eyJ` 开头的三段 base64url |
-| Bearer token | `Authorization: Bearer` 后跟 20 位以上不透明值 |
-| 密码赋值 | `password` / `passwd` / `pwd` 后跟**带引号**的 6 位以上值 |
+| JWT | `eyJ` 开头的三段 base64url，每段 8 位以上 |
+| Bearer token | `Bearer` 后跟 20 位以上不透明值 |
+| 密码赋值 | `password` / `passwd` / `pwd` 后跟带引号的 6 位以上值；不带引号不判定，避免误伤类型声明与函数调用 |
 | 连接串 | `scheme://user:password@host` 形式 |
 | 私钥头 | `-----BEGIN … PRIVATE KEY-----` |
 
-前缀库只覆盖**有固定形状**的凭据：没有前缀、也没有注册表发行格式的通用密钥仍然识别
-不了，需要时打开下面那条高熵规则。
+占位值放行：匹配文本含 `EXAMPLE`、`YOUR_…` 类占位词、四个以上连续 `x` / `X`、八个以上连续 `0`，或已脱敏为 `[REDACTED]`。无前缀、无固定形状的通用密钥识别不了；`secretGuard.genericHighEntropy` 打开后，32 位以上且熵不低于 3.5 的字符串也判定，默认关闭，因为它是唯一会拦下普通文本的规则。
 
-**密码赋值只认带引号的值。** 不加引号会同时命中类型声明里的 `password: string` 与普通代码里的
-`password = getPassword()`——一个连这两样都拦的守卫，最后一定被人关掉。不带引号的 dotenv
-赋值（`DB_PASSWORD=...`）交给 file-guard：那个文件本身就读不到。这是有意的取舍，写在源码的
-注释里。
+唯一例外是只读命令行：整行每个程序都只读时放行，并记一条 `security.secret_search`（状态行显示为已放行）。
+只读指搜索程序（`grep`、`egrep`、`fgrep`、`rg`、`ag`、`ack`、`ack-grep`、`findstr`、`Select-String`、`sed`），或只取 `git log` / `grep` / `diff` / `show` / `rev-list` / `blame` 的 `git`。
+以下写法不算只读：`sed -i` / `--in-place`、`sed -f` / `--file`、`sed` 的 `e` 标志，以及整行含 `$(...)`、`<(...)`、`>(...)`。任一程序可能写出或发送（`curl`、`echo` 重定向、`xargs`、管道另一端的非只读程序等），整行保持拒绝。非 shell 工具调用没有只读例外。
 
-**文档里的占位值不算凭据。** 命中之后还要看一眼匹配到的文本：带 `EXAMPLE`（AWS 参考文档里那把
-不能用的键就是这种）、`YOUR_API_KEY` 这类占位词、四个以上连续的 `x`/`X`、八个以上连续的 `0`，
-或者已经被脱敏成 `[REDACTED]` 的，放行。方向是安全的：这些值是任何服务都不会签发的，
-不是「看着不太像」。不放行的后果是文档里的示例命令全被拒，读者学会的第一件事是把这个守卫关掉。
+命中后绝不回显：理由只给出模式的技术名（如 `AWS access key`），不含匹配值，并提示已发送到任何地方的凭据应轮换；同一值不进入审计记录。
 
-最后一类「无前缀的高熵字符串」（`secretGuard.genericHighEntropy`）**默认关闭**：它没有
-固定形状可依，是唯一会拦下普通文本的规则，误报代价高，需要的人自己打开。
+## 约定触发器
 
-**档位固定为 `deny`，不可配置。** git 与命令守卫拦的是**能重做**的工作，所以给一个
-「我知道我在做什么」的覆盖档是合理的；**凭据一旦发出就收不回来**，因此没有更低的档。
+三个触发器共用同一套判定逻辑与词法层，结论一致但覆盖面不同于手动检查：自动检查判定的是这次提交、这次 PR、这次发版；`/dev-workflow check` 判定工作区。读不到仓库或 git 时，自动检查把原因写进结论（warning，含 git 原话），不静默少跑规则。检查通过但带 warning 时，warning 逐条写入日志（`warn` 级别），命令照常执行；结论详情最多展示 4 条，超出以一行说明省略条数。
 
-**唯一的例外：只读的命令行放行。** 当一行里的每个程序都只读文本时——`grep`、`rg`、
-`ack`、`findstr`、`sed`，以及只取 `git log` / `git grep` / `git diff` /
-`git show` / `git rev-list` / `git blame` 的 `git`——命中的凭据不会被执行，只记一条
-`security.secret_search`（状态行里显示为「已放行」）。理由很实际：值已经在模型刚写下的参数里，
-拒绝搜索既删不掉它，也拦不住它外流，只会让人更难发现自己的泄漏；一个连「修」都一起拦下的守卫，
-最后一定被关掉。反过来，凡是有**一个**程序可能写出或发送——`curl`、`wget`、`git push`、
-`echo` 重定向、`xargs`、管道另一端的任何非只读程序——整行保持拒绝。
+### 什么算一次提交，检查什么
 
-判断看的是这行**真正会执行什么**，不是它写着调用谁。三种写法把程序藏在按词切开看不见的地方，
-因此一律不算只读：`sed -i`（把结果写回文件）、`sed` 的 `e` 标志与 `-f`（`s/a/b/e` 会执行替换文本，
-`-f` 读的脚本不在这行上）、以及任何带 `$(…)`、`<(…)`、`>(…)` 的行（引号里的替换只是一个词，
-命令替换就在这个词里）。这几条是补洞留下的，不是理论顾虑：前两版实现都被它们绕过。
+命令行中出现 `git commit`（含包装词、`sh -c` 内部、复合命令的一段）即算一次提交；同一行多个 `git commit` 只判定第一个。提交信息按以下方式读取：`-m` / `--message` / `--message=` / `-mXXX`，多个 `-m` 以空行拼接；短选项按字母拆开，`-am`、`-avm`、`-qm` 与 `-m` 等价；
+`-F` / `--file` 指向的文件在判定时刻读取（相对会话 cwd），读不到报「信息不可读」；`-F -` 从 stdin 读，信息未产生，放弃判定并以 warning 说明；`--amend` 且命令行未写信息时读 `git log -1 --format=%B`。信息含 shell 展开（见词法一节）时不判定并以 warning 说明；单引号内的值是字面文本，照常判定。
 
-这条是策略选择而非漏洞补丁：审计文档把它归类为「误报成本高」，不是「不该拦」。
+判定对象是这次提交的文件集，不是整个工作区：取暂存区（`git diff --cached --name-only -z`）；`git commit -a` / `--all` 时改读 `git status --porcelain --untracked-files=no -z`（已暂存加未暂存的已跟踪改动，不含未跟踪文件），且不再读工作区。
+普通提交另读工作区（`git status --porcelain=v1 -z --untracked-files=all`），只用于区分镜像对的另一半是完全没动（报错）还是正在编辑（降为 warning）。
+`docsCheck.enabled` 打开且文件集可读时，另读 `git ls-files --cached --others --exclude-standard -z` 判断配对文件与 CHANGELOG在仓库中是否存在；读失败时按「都存在」处理。
+`feat` 提交且 `rules.requireChangelogOnFeat` 打开时，另读分支文件集（`git merge-base HEAD @{upstream}` 到 `HEAD` 的 diff），读不到按空集处理，该集合只能解除拦截。一次判定最多跑五次 git（暂存集、工作区、`ls-files`、merge-base、分支 diff），`-a` 提交少一次工作区读取。
 
-**回显即泄漏，所以绝不回显。** 命中后返回的文本只说明命中了哪一类模式
-（`security.secret_pattern_matched` 带 `{pattern}`，取值为「AWS access key」这类
-语言中立的技术名），不包含匹配到的值本身；同一条值也不进入审计记录。理由里会提示
-「若已发送到任何地方请轮换」——这是命中之后真正该做的一件事。
+检查内容：
 
-## 审计日志记什么
+- 提交信息（`commitCheck.enabled` 默认开）：Conventional Commits 的类型、格式、标题长度、句尾句号、`!` 与 `BREAKING CHANGE:` 页脚配套；跨模块、缺 scope 为软警告。`commitCheck.onFailure` 默认 `block`，设为 `warn` 时硬错误降为警告。
+- 文档同步与下条 `feat` 规则（`docsCheck.enabled` 默认开，关掉时两条都不跑）：成对文件（`docs.mirrors`，默认README 中英、locale 中英两对）只改一半且另一半在仓库中存在则报错，另一半在工作区编辑中则降为 warning；
+  改了代码（`codePaths`，默认 `src/`，扣除 `docs.exclude`）未动文档或 CHANGELOG 则警告；`docsCheck.requireReadmeOnConfig` 默认关，打开后改 `package.json` /`cordis.patch.yml` 未动 README 时警告。
+- `feat` 与 CHANGELOG：`rules.requireChangelogOnFeat` 默认开；`feat` 提交、仓库有 `docs.changelog`（默认 `CHANGELOG.md`）、且本次提交与分支已有文件集都不含它时阻塞。与文档同步的同类警告只出现一条。
 
-`audit.enabled` 默认开，写入 `audit.path`（默认 `.dev-docs/audit-log.jsonl`，每行一个 JSON
-对象）。插件不改你的 `.gitignore`：写完第一行后会问一次 `git check-ignore`，路径没被忽略时
-以 warning 说一次——一份记录着拒绝清单的日志随下一次提交出门，比没有日志更糟。
-字段是时间、会话、工具名、命中的规则 key、应用了哪一档、
-工作目录 `cwd`，以及**该次调用的完整参数副本**——命令行与提交信息的全文都在里面，`cwd` 也落盘。
-这是刻意的：命中之后要能复现「当时到底跑了什么」。代价是这份日志的敏感度与它记录的调用同级，
-所以本仓库的 `.gitignore` 与 `docs/PUBLISHING.md` 都把它当敏感文件看待。
+### 什么算一次 PR，检查什么
 
-**脱敏先于落盘，两道独立的处理**：命中的凭据（与开启高熵检测时的长随机串）替换为
-`[REDACTED]`；命中 `noRead` 的路径只保留**文件名**（目录本身也是信息，不必记）。
-`file-guard` 根本不打开文件，所以敏感文件的内容从不进入审计——`tests/audit.spec.ts` 对这几条
-逐条断言，包括「`file_path` 变成 `.env` 而 `/repo/inner` 不出现在整行里」。
+`gh pr create` 算一次 PR 创建；`gh pr edit` / `gh pr merge` 带 `--title` / `-t` /`--subject` 时同样判定（标题最终落到主干）。同一行只判定第一个。
+标题、正文取自 `--title` / `-t`、`--body` / `-b`、`--body-file` / `-F`（含 `--opt=value` 形式），其余带值选项按已知名单跳过，不误当标题。`--body-file` 在判定时刻读取（相对会话 cwd）；`-F -` 不读。标题或正文含 shell 展开时对应规则不判定并以 warning 说明；
+`--fill` 或未给标题与正文时记 warning 说明填充内容无法校验，不冒充查过。
 
-审计记录**不回进模型上下文**，写入是同步 `appendFileSync`（进程崩掉时还在内存里的行不算记录）；
-**写入失败只走 `ctx.logger.debug`，绝不因为写不出日志而失败一次工具调用**。唯一的例外是
-「这个路径没被 git 忽略」那一条：它讲的是提交里会出现什么，按 warning 说，每个路径一次。
+检查内容：
 
-**日志与审计的敏感度不同，别混淆。** 守卫命中时 `ctx.logger.debug` 记的是规则标识，
-形如 `[dsh-dev-workflow] git guard: security.guard.force_push`——不带命令行、不带提交信息全文
-（五个守卫的日志前缀分别是 `git guard`、`outward guard`、`command guard`、`file guard`、
-`secret guard`）。
-不落盘的日志常常被重定向到文件或随 issue 提交，往里塞全文等于把「作者在做什么、改动里有哪个
-客户名」搬到另一个地方。**审计记录带上全文是它的例外，按上文脱敏之后才落盘。**
+- 标题：复用提交信息的判定函数与同一套配置（`commitCheck.enabled` / `onFailure` 同样生效），因为 squash merge 后 PR 标题就是主干上的提交信息。
+- 描述段落：依据仓库自己的 PR 模板（`.github/pull_request_template.md` 等GitHub 认的七个路径），把 `##` 标题映射到七种角色（改了什么 / 为什么 /怎么验证 / 变更类型 / 非目标 / 风险与回滚 / 检查清单，中英文写法都认），映射不上的标题不进判定；缺段或段内为空都算缺失。
+  判定前剥掉 HTML 注释，注释不算段内内容，其中的 `#<数字>` 也不算关联 Issue。配置改过 `prSections` 时以配置为准，不读模板；没有模板时用内置七段（What / Why / How to verify / Type of change / Non-goals /Risk and rollback / Checklist）；
+  模板中没有可识别标题时整段检查关闭，只要求描述非空。段名逐字匹配、大小写不敏感、层级须为 `##`。
+- 验证段：内容只是「无 / 没有 / none / n/a」类推脱答复时报错。
+- 检查清单：只在标为检查清单的那一段内数未勾选的 `- [ ]` / `* [ ]`；选项型段落不算；描述整体为空时不跑这条。
+- 关联 Issue：标题与正文（剥注释后）没有 `#<数字>` 时只警告；编号全是该 PR 自身编号（`edit` / `merge` 的参数）时同样只警告；`create` 时尚无编号，按无引用处理。
+- 分支冲突：本地未合并分支与本分支会冲突时记 warning，点名分支与冲突文件；判定用 `git merge-tree --write-tree`，只写对象库，不碰工作区与索引。
 
-## 不做什么
+只有 advisory 警告（`--fill` 未给标题、未关联 Issue、自引用）而无阻塞项时不弹确认框，警告写入日志并留在状态记录中；其余 warning 或错误按 `ask` 处理。
 
-| 不做的事 | 原因 |
+### 什么算一次发版，检查什么
+
+同一条命令行可同时含建标签与发布，两件都收集；每类只取第一个。`git tag <name>` 算建标签：跳过 `-a`、`-s` 等无值选项与 `-m` / `-F` / `-u` 等带值选项，取第一个非选项词为标签名；`-l` / `--list`、`-d` / `--delete`、`-v` / `--verify` 是读操作，不算发版。
+标签名含 shell 展开时版本规则不判定并记 warning。发布指 `releaseCheck.publishers` 中程序的 `publish` 子命令（默认 npm / pnpm /yarn / bun 及其 `.exe`，含 `yarn npm publish`），读 `--tag` / `--tag=` 为 dist-tag，未写时记为 `latest`；
+`--dry-run` / `-n` 不算发版。`pnpm --filter <pkg> publish` 读被发布包的 `package.json`（相对会话 cwd），读不到时记 warning 说明比对的是当前目录版本。`<publisher> version <kind>` 一步完成改版本号、提交与打标签，识别后记 warning说明它越过了提交与标签两道检查。
+`npx npm publish` 经包装词剥离后同样识别。
+
+版本号取自标签（去掉 `v` 前缀），无标签时退回 `package.json` 的 `version`；`package.json` 与 CHANGELOG 在判定时刻从会话 cwd 读取，读不到就不跑对应规则。规则均可单独关闭（`releaseCheck.*`，默认全开）：
+
+| 规则 | 判定 | 开关 |
+| --- | --- | --- |
+| 版本格式 | 须匹配 `releaseCheck.versionPattern`（默认 SemVer，可带预发布与构建元数据） | `releaseCheck.semver` |
+| 标签与 manifest 一致 | 去掉 `v` 前缀后标签名须与 `package.json` 的 `version` 相同 | 随版本规则 |
+| 预发布不推 latest | 版本带预发布后缀而 dist-tag 为 `latest` 时阻塞，提示改用 `--tag next` | `releaseCheck.prereleaseTag` |
+| CHANGELOG 有待发布段 | 须有 `releaseCheck.unreleased` 段（默认 `[Unreleased]`，大小写不敏感，方括号可有可无） | `releaseCheck.changelog` |
+| 待发布段不为空 | 待发布段与 `[<version>]` 段都为空才算空；版本段按带 `v` 与不带 `v` 两种写法查 | 同上 |
+| CHANGELOG 分类 | 待发布段内 `###` 标题不在 `releaseCheck.categories` 名单（默认 Added / Changed / Deprecated / Removed / Fixed / Security）时只提示不阻塞 | `releaseCheck.changelogCategories` |
+
+非 JS 包管理器发版的仓库把程序名加入 `releaseCheck.publishers` 后，发版检查与 outward-guard 才会看见它；中文 CHANGELOG 用 `releaseCheck.unreleased` 与 `releaseCheck.categories` 对齐段名与分类名。
+
+## 审计与落盘
+
+守卫命中时写审计记录（约定触发器不写）。`audit.enabled` 默认开，写入 `audit.path`（相对路径按会话 cwd 解析），每行一个 JSON 对象，同步追加。每次命中写一条，决定落定后再写一条带 `decision` 的记录。字段为时间、会话、调用 id、工具名、命中的规则 key、应用的档位、决定、工作目录 `cwd`，以及该次调用的参数副本（命令行与提交信息全文在内）。
+参数落盘前经两道处理：命中的凭据（及开启高熵检测时的长随机串）替换为 `[REDACTED]`；命中 `noRead` 的路径只保留文件名。敏感文件内容从不进入审计，因为 file-guard 不打开文件。
+
+审计文件按敏感文件对待：插件不改 `.gitignore`，写完后以 `git check-ignore` 核对路径，未被忽略时以 warning 提示一次（每个路径一次）。审计记录不回进模型上下文。写入失败只记 `debug` 日志（每个进程一次），绝不因写不出日志而失败工具调用。
+
+普通日志与审计分开：守卫命中时 `ctx.logger.debug` 只记规则标识（形如 `[dsh-dev-workflow] git guard: security.guard.force_push`，五道守卫前缀分别为 `git guard`、`outward guard`、`command guard`、`file guard`、`secret guard`），不带命令行与提交信息全文。
+
+插件的落盘只有两处：脱敏后的审计记录，以及用户执行 `/dev-workflow mark` 时的范围标记文件（`unmark` 删除它）。去重与命中计数只在内存。插件不持有凭据，不硬编码密钥；secret-guard 只识别形状，不校验有效性。服务端代码不发起网络请求；设置面板经宿主连接调用本插件的标记路由。唯一的子进程是经 `subprocess` 服务解析的 `git`，不执行 git 以外的程序。
+
+## 看不见什么
+
+以下路径不拦截。用这些路径完成动作时，拦不住是已知边界，不是缺陷之外的承诺：
+
+| 路径 | 原因 |
 | --- | --- |
-| 不读敏感文件 | file-guard 只比对路径字符串，不打开文件；`.env`、密钥文件的内容不在任何检查的输入里 |
-| 不执行 git 以外的程序 | 唯一的子进程是 `git`，经 `subprocess` 服务的 `resolveExecutable('git')` |
-| 不联网 | 插件没有任何网络调用 |
-| 不落盘会话状态 | 去重状态与命中计数只在内存（`src/state.ts`），重启即清空；唯一落盘的是脱敏后的审计记录 |
-| 不硬编码密钥 | 插件不持有任何凭据，也不需要；secret-guard 只识别形状，不校验有效性 |
+| 用户自己终端里的提交、推送、发版 | 插件只在 DSH 会话内运行；会话外由 husky 与分支保护负责 |
+| 脚本文件内部的动作（`./release.sh`）、非 shell 工具内部代办的提交 / PR / 发版 | 只看被调用的命令文本与参数，不看脚本内部 |
+| 解释器内联代码（`node -e "…readFileSync('.env')"`、`python -c "…"`） | 只判定参数文本，不做动态解析 |
+| 纯动态拼装的命令（`eval`、变量展开的脚本）；`flock -c "<命令>"` | 命令藏在选项值或展开结果里，词法层取不回 |
+| `gh release create` / `edit` | 不在识别集内；发布页内容来自仓库中已 review 的文件，签名走操作者登录 |
+| `gh api` 的写操作 | 路径才是语义所在，本守卫只读命令行的词；插件也不写仓库设置 |
+| `nx release`、`lerna publish`、`changesets` 等工具链发版 | 命令行看不出最终动作；可把程序名加入 `releaseCheck.publishers` 的仅限其 `publish` 子命令 |
+| CI 或其他机器上的发布（含 Actions 中由 `v*` 标签触发的 `npm publish`） | 不在 DSH 会话内；由工作流的版本一致性门禁与 provenance 负责 |
+| `git push --follow-tags` 的标签部分 | `push` 按推送拦截，不额外判定标签 |
+| `rebase --exec` / `-x` | git-guard 不命中（见 git-guard 一节）；命令本身仍可能被其他守卫判定 |
+| 同一行第二个同类动作 | 提交、PR、标签、发布每类只判定第一个 |
+| 无固定形状的通用密钥 | secret-guard 只识别十八种形状；高熵规则默认关闭 |
+| `scope: marked` 且仓库未标记 | 按配置不介入；`status` 会显示这一状态 |
 
-## 与宿主的分工
+`sudo`、`env`、`npx` 等包装词与 `timeout 120` 类限流器前缀会被剥离，`sh -c "…"` 内部与 `$(...)` 内命令会被递归解析，这些写法不构成绕过。
 
-| 层 | 负责什么 |
+## 降级与手动路径
+
+主路径是会话内自动拦截，三个断点均不降级：`tools/pre-execute` 存在且为 waterfall，命令行在动作发生前可见，拦下命令行即拦下动作。设置面板有一处真实降级：宿主不暴露 locale，面板在浏览器侧按同一条 `zh` 前缀规则重算解析结果；非回环环境不提供打开文件。面板是可选的，没有 `settings` 服务时只是没有该页面，不影响守卫与触发器。架构细节见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+
+| 场景 | 行为 |
 | --- | --- |
-| DSH 宿主 | 工具派发、审批服务；审批策略为 `never` 时 `decide()` 在提问前直接返回 `rejected`，没有审批能力时返回 `unavailable` |
-| 本插件 | 在门禁上判断命令是否危险，给出 `deny` / `ask` / `allow`；策略为 `never` 时不返回没人会回答的 `ask`，改为自己 `deny` 并说明原因 |
-| `.husky/` + commitlint | 用户在自己终端里提交时的强制校验 |
-| GitHub 分支保护 | 可要求合并前必须 PR、必须 CI 通过，并禁止直接 push、强推与删除 |
+| 检查通过但带 warning | 命令照常执行，warning 写日志并记入状态 |
+| 提交信息 / PR 正文 / 标签名含 shell 展开，或从 stdin 读 | 对应规则不判定，结论带 warning 说明 |
+| 仓库读不到改动文件集（非仓库、无 git、命令失败） | 文档规则不跑，结论带 warning 说明原因；消息规则照常跑 |
+| 分支尚无任何提交 | 与普通仓库一样判定，不读成读取失败 |
+| 读不到 `package.json` 或 CHANGELOG | 只跑能跑的发版规则 |
+| 没有 `approval` 服务 | `ask` 由宿主降级为拒绝；不记入去重状态 |
+| 审批策略为 `never` | 插件自己 `deny` 并说明原因；不记入去重状态 |
+| 没有 `subprocess` 服务 | git 读不到文件集，提交判定只跑消息规则并说明；PR 检查不比对分支冲突；守卫不受影响 |
+| 启动时 `mode: 'off'` | 不注册工具、技能、命令与监听器（标记路由除外）；运行中改为 `off` 则注销工具、技能与监听器，命令保留 |
+| `enableOwnTrigger: false` 或某守卫 `enabled: false` | 对应监听器不注册，其余照常 |
 
-**插件管会话内，husky 管会话外。** 用户在**自己的终端**里 `git commit` 或 `git push --force`
-时，插件看不到——它只在 DSH 会话的工具调用路径上运行。这不是可以靠更多代码弥补的缺口，
-而是分工：会话外的最后一道门是 git 钩子与 GitHub 分支保护。
-
-相应地，**本插件不是安全边界**。它降低事故概率，不能阻止一个决意绕过的操作者
-（关掉插件、换终端、直接调 git 都能绕过）。把它当护栏，不要当门锁。
-
-还有一类绕过不需要离开会话：**在命令里再包一层解释器**——`node -e "require('fs').readFileSync('.env')"`、
-`python -c "…"`。守卫看的是**参数文本**，不做动态解析，所以它认不出解释器内部那句。
-
-shell 那一层则恢复了一部分：`sudo` / `env` / `npx` 这类**裸包装词**由 `src/shell.ts` 的
-`TRANSPARENT` 剥离（`sudo git push --force` 照样命中），`timeout 120` / `nice -n 10` 这类
-**限流器前缀**同样剥离并吃掉自己的时长与选项值（`timeout 120 git push --force` 照样命中），
-`sh -c "git push --force"` 里的
-`-c` 参数会被再次当作命令行解析（`SHELLS`：`sh`、`bash`、`zsh`、`dash`、`ksh`、`ash`），
-`$(...)` 与反引号里的命令同样递归解析。但**解释器本身仍是不透明的**——那需要真正的运行时
-语义，属于已知边界。`flock -c "<命令>"` 也仍是边界：命令藏在选项值里，词法走查取不回来。
+`/dev-workflow check` 判定工作区（`git status` 的变更文件集），不判定某次提交；带 `--message "<type>: <subject>"`（或 `-m`）时连消息规则一起跑，不带时输出明说「提交信息规则未包含」。结果记入状态，渲染为错误与警告清单；只有警告时结论写明另有几条建议，不写成无问题。
+`/dev-workflow off` 注销工具、技能与全部监听器，但保留 `/dev-workflow` 命令本身作为回头路；回显说明恢复方式，`status` 区分运行期 off 与配置 off。启动时配置为 `mode: 'off'` 时命令不注册，恢复须改配置。
 
 ## 怎么报告
 
-**绕过直接开 [公开 issue](https://github.com/Melosic/dsh-dev-workflow/issues/new) 就行。**
-本插件不是安全边界（见上一节），所以「某条该拦的命令被放行」是缺陷，不是漏洞：它可复现、应该修、
-而且公开之后别人能补充「我也遇到了」，比藏进私密渠道更容易被发现和修掉。已知的边界在上文与
-[docs/TRIGGERS.md](TRIGGERS.md#我们看不见什么) 里都写着，这一类信息本来就是公开的。
+绕过直接开[公开 issue](https://github.com/Melosic/dsh-dev-workflow/issues/new)。本插件不是安全边界，「该拦的命令被放行」是缺陷：可复现、应修复，公开便于他人补充。
+唯一走私密渠道的情形是报告本身携带真实凭据：先把值替换为 `xxx`，或走 [security advisory](https://github.com/Melosic/dsh-dev-workflow/security/advisories/new)，不得把活 token、私有 key 或 `.env` 内容贴进公开 issue。
+报障应使用 `.github/ISSUE_TEMPLATE/bug-report.yml` 表单，并附 DSH 版本与 `/dev-workflow status` 的完整输出，否则无法分辨是配置值、版本差异还是规则本就如此。
 
-唯一走私密渠道的情形是**报告本身携带真实凭据**——活 token、私有 key、你家 `.env` 里的那一行。
-把它贴进公开 issue 等于亲手完成一次泄漏。这种情况下要么先把值替换成 `xxx`，
-要么走 [security advisory](https://github.com/Melosic/dsh-dev-workflow/security/advisories/new)。
+## 依赖、供应链与发布产物
 
-报障请用 [bug 报告表单](../.github/ISSUE_TEMPLATE/bug-report.yml)，它要求填 DSH 版本与
-`/dev-workflow status` 的完整输出——「插件没反应」的报障绝大多数最终查明是配置值、版本差异
-或规则本就如此，缺这两项无法分辨。
-
-## 依赖与供应链
-
-- **运行期零依赖**：`dependencies` 为空。全部能力来自宿主提供的服务与 Node 内建模块。
-- DSH 域内包写**精确版本清单** `0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.2-rc.5`，不写范围，也不用 `^` / `~`：
-  清单上的每个版本都是本插件真正被加载过的；范围会替作者宣称没测过的版本也兼容
-  （`>=0.2.0-rc.2` 对 `0.3.0` 及其后的每个版本都为真），而失配的第一个信号是用户会话
-  里的运行时错误，不是加载时被 `preflight()` 干净地禁用并说明原因。
-  `devDependencies` 另把 DSH 域内各包钉在一个精确的实测基线（当前 `0.2.2-rc.5`），那是 CI 跑的版本，
-  与名单是两条会分开漂移的线——把名单收成当前基线，会让仍在旧版本上的用户装不上，
-  或装上了在启动时被禁用。清单写法的完整推导、加版本的代价与两者为何分离，
-  见 [docs/PUBLISHING.md](PUBLISHING.md)。
-- 插件通过 `cordis.patch.yml` 声明为 bundle patch，`scripts/ci-checks.mjs` 校验它
-  既被 `package.json` 的 `dsh.bundle.patch` 声明，又列入 `files`——避免「发布出去的包缺了
-  挂载点」这类只在用户机器上暴露的问题。
-
-### 发布产物里有什么
-
-`package.json` 的 `files` 是**白名单**，发布出去的 tarball 至少包含以下几项（完整清单以
-`pnpm pack --dry-run` 或 `npm pack --dry-run` 的实际输出为准）：
-
-```
-lib/  client.js  skills/  locale/  cordis.patch.yml  README.md  README.en.md  CHANGELOG.md  LICENSE
-```
-
-据此可以给出三条可验证的结论：
-
-| 不发布 | 为什么这很重要 |
-| --- | --- |
-| 源码 `src/` | 发布的是编译产物 `lib/`。源码里的注释、TODO 与内部路径名不进入用户环境 |
-| `tests/` | 测试不在用户机器上跑，也不需要在那里存在 |
-| `docs/` | 深度文档面向本仓库贡献者，不面向使用者 |
-| `.dev-docs/`、`.env`、任何密钥文件 | 前者被 `.gitignore` 忽略且从未进入任何提交；后者从未被读取过（见上表） |
-
-因为白名单只增不减地暴露一个风险：**新加的必要文件忘了写进 `files`**。
-两个结构守卫专治这个——`ci:checks` 会校验 `cordis.patch.yml` 是否同时被声明并列入 `files`，
-而 `pnpm pack --dry-run` 的输出则是发布前的最后一道肉眼核对。
-
-### 发布前的审计
-
-```bash
-pnpm audit --registry=https://registry.npmjs.org
-```
-
-必须显式指定官方 registry：本项目开发机的 `.npmrc` 指向只读镜像源，
-走默认值只会拿到 `ERR_PNPM_AUDIT_ENDPOINT_NOT_EXISTS`（pnpm）或 `ENOLOCK`（npm，本仓库用 pnpm、
-没有 `package-lock.json`）。
-
-**读审计结果时先问一句：这条路径能到达用户吗？** 本项目运行期零依赖，所以所有命中都必然在
-开发期路径上。开发期路径上的漏洞影响的是贡献者的机器，不是使用者的机器——要修，但它与
-「用户装了这个包是否安全」是两个问题，不能混为一谈，也不该为了让命令变绿而删掉一个真实的
-开发工具。
-
-### 发布者的凭据
-
-- npm 凭据只存在于开发机的 `~/.npmrc` 或 `npm login` 的凭据存储里，**从不写入仓库**。
-  项目的 `.npmrc` 只含 `auto-install-peers` / `strict-peer-dependencies` / `resolution-mode`
-  三个 pnpm 配置项，没有 `_authToken`。
-- 发布命令必须显式带 `--registry=https://registry.npmjs.org`：镜像源是同步端点，不是发布端点，
-  把凭据发往它没有意义。
-- **不由本插件自己执行发布。** git-guard 覆盖的是危险 git 命令；`npm publish` 不在它的范围内，
-  它也不会被诱导去执行——插件的唯一子进程是 `git`。真正跑发布的是
-  `.github/workflows/release.yml`：由 `v*` 标签触发，凭据取自仓库 secret `NPM_TOKEN`，
-  带 OIDC provenance，先用「tag 与 `package.json` 版本一致」把自己卡住，发完再回查 registry
-  上的 tarball 版本。
+- 运行期零依赖：`package.json` 无 `dependencies`，能力来自宿主服务与 Node 内建模块。
+- DSH 域内 peer 写精确版本清单 `0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.2-rc.5`，不写范围、不用 `^` / `~`：清单上每个版本都实际加载过，失配时由宿主在加载时禁用并说明，而不是在会话中报运行时错误。`devDependencies` 另把 DSH 域内各包钉在精确实测基线（当前 `0.2.2-rc.5`），与清单是两条独立的线。
+  清单的维护规则见 [PUBLISHING.md](PUBLISHING.md)。
+- 插件经 `cordis.patch.yml` 声明为 bundle patch，`scripts/ci-checks.mjs` 校验它同时被 `package.json` 的 `dsh.bundle.patch` 声明并列入 `files`。
+- `package.json` 的 `files` 是白名单，当前包含 `lib/`、`src/`、`client.js`、`skills/`、`locale/`、`cordis.patch.yml`、`README.md`、`README.en.md`、`CHANGELOG.md`、`LICENSE`；完整清单以 `pnpm pack --dry-run` 输出为准。
+  `tests/`、`docs/`、`.dev-docs/` 与密钥文件不在发布包内。白名单的风险是新加的必要文件忘了写入 `files`，发布前须核对 pack 输出。
+- 发布前审计须显式指定官方 registry：`pnpm audit --registry=https://registry.npmjs.org`。开发机 `.npmrc` 指向只读镜像，用默认值只会得到端点不存在或无 lockfile 的错误。运行期零依赖意味着审计命中必然在开发期路径，影响贡献者机器而非使用者；要修，但不得为让命令变绿删掉真实的开发工具。
+- npm 凭据只存在于开发机 `~/.npmrc` 或 `npm login` 的凭据存储，从不写入仓库；项目 `.npmrc` 只含 `auto-install-peers`、`strict-peer-dependencies`、`resolution-mode` 三项，无 `_authToken`。发布命令须显式带 `--registry=https://registry.npmjs.org`，镜像是同步端点而非发布端点。
+- 本插件不执行发布。正式发布由 `.github/workflows/release.yml` 在 `v*` 标签时运行：先校验标签与 `package.json` 版本一致，凭据取自仓库 secret `NPM_TOKEN`，带 OIDC provenance，发布后回查 registry 上的 tarball 版本。发布页由会话中的 agent 用操作者登录的 `gh` 创建，内容来自仓库中已 review 的文件。
 
 ## 相关文档
 
-- 判定细节与边界：[docs/TRIGGERS.md](TRIGGERS.md)
-- 策略字段与取值：[docs/CONFIGURATION.md](CONFIGURATION.md)
-- 发布流程与 peerDependencies 分段规则：[docs/PUBLISHING.md](PUBLISHING.md)
-- 规范中的安全操作规范：[skills/dsh-dev-workflow/SKILL.md](../skills/dsh-dev-workflow/SKILL.md)
-- 为什么是插件而不是模式：[docs/ADR/002-plugin-not-preset.md](ADR/002-plugin-not-preset.md)
+- 字段与取值：[CONFIGURATION.md](CONFIGURATION.md)
+- 架构与本地开发：[DEVELOPMENT.md](DEVELOPMENT.md)
+- 决策记录：[DECISIONS.md](DECISIONS.md)
+- 发布流程：[PUBLISHING.md](PUBLISHING.md)
+- 用户说明：[../README.md](../README.md)；贡献规则：[../CONTRIBUTING.md](../CONTRIBUTING.md)；仓库规则：[../AGENTS.md](../AGENTS.md)
+- 工作流规范（中文为准）：[../skills/dsh-dev-workflow/SKILL.zh.md](../skills/dsh-dev-workflow/SKILL.zh.md)；英文参考译本：[../skills/dsh-dev-workflow/SKILL.md](../skills/dsh-dev-workflow/SKILL.md)

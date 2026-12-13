@@ -113,7 +113,7 @@
 //    guide forbids, and the count is the only part of "same facts" a machine can
 //    judge.
 //
-// 17. The module map in `docs/ARCHITECTURE.md` lists exactly the files under
+// 17. The module map in `docs/DEVELOPMENT.md` lists exactly the files under
 //    `src/`, in both directions. One missing row is a module the reader is not
 //    told exists; one stale row is a module the reader is told exists after it
 //    was deleted. Neither fails anything on its own, which is why the map had
@@ -884,16 +884,16 @@ const sourceFiles = (directory = 'src') => {
 
 /** The `src/` paths named by the module map's tree, read from its indentation. */
 function mappedFiles() {
-  const lines = readFileSync(new URL('docs/ARCHITECTURE.md', root), 'utf8').split(/\r?\n/)
+  const lines = readFileSync(new URL('docs/DEVELOPMENT.md', root), 'utf8').split(/\r?\n/)
   const heading = lines.indexOf('## 模块地图')
   if (heading === -1) {
-    failures.push('docs/ARCHITECTURE.md: no "## 模块地图" section, so there is no module map')
+    failures.push('docs/DEVELOPMENT.md: no "## 模块地图" section, so there is no module map')
     return []
   }
   const fence = lines.findIndex((line, index) => index > heading && line.startsWith('```'))
   const close = lines.findIndex((line, index) => index > fence && line.startsWith('```'))
   if (fence === -1 || close === -1) {
-    failures.push('docs/ARCHITECTURE.md: the module map is not a fenced code block')
+    failures.push('docs/DEVELOPMENT.md: the module map is not a fenced code block')
     return []
   }
 
@@ -923,7 +923,7 @@ if (mapped.length > 0) {
   for (const file of present) {
     if (!listed.has(file)) {
       failures.push(
-        `docs/ARCHITECTURE.md: the module map has no row for src/${file} - a reader is ` +
+        `docs/DEVELOPMENT.md: the module map has no row for src/${file} - a reader is ` +
           `never told this module exists`,
       )
     }
@@ -931,7 +931,7 @@ if (mapped.length > 0) {
   for (const file of listed) {
     if (!present.has(file)) {
       failures.push(
-        `docs/ARCHITECTURE.md: the module map lists src/${file}, which does not exist - ` +
+        `docs/DEVELOPMENT.md: the module map lists src/${file}, which does not exist - ` +
           `the row describes a module that was deleted or renamed`,
       )
     }

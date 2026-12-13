@@ -115,7 +115,9 @@ DSH versions are listed exactly, not as a range: these are the versions this plu
 - [skills/dsh-dev-workflow/SKILL.zh.md](skills/dsh-dev-workflow/SKILL.zh.md) — the full specification (Chinese text authoritative)
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — every configuration field and its default
 - [docs/SECURITY.md](docs/SECURITY.md) — what each guard covers, its default, and the known boundaries
-- [docs/README.md](docs/README.md) — the repository documentation index
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — architecture, development workflow, and language policy
+- [docs/DECISIONS.md](docs/DECISIONS.md) — architecture decision records
+- [docs/PUBLISHING.md](docs/PUBLISHING.md) — the release checklist
 - [CHANGELOG.md](CHANGELOG.md) — release history
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
 

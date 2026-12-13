@@ -307,14 +307,14 @@ describe('src/tools/check-doc-sync.ts', () => {
   })
 
   it('warns when a code change skips the changelog', () => {
-    const outcome = checkDocSync({ files: ['src/a.ts', 'docs/ARCHITECTURE.md'] }, config, t)
+    const outcome = checkDocSync({ files: ['src/a.ts', 'docs/DEVELOPMENT.md'] }, config, t)
     expect(outcome.warnings).toContain(
       t('tool.check_doc_sync.warn.changelog', { changelog: 'CHANGELOG.md' }),
     )
   })
 
   it('does not treat a document as code', () => {
-    const outcome = checkDocSync({ files: ['docs/README.md'] }, config, t)
+    const outcome = checkDocSync({ files: ['docs/SECURITY.md'] }, config, t)
     expect(outcome.warnings).toEqual([])
   })
 
