@@ -75,7 +75,7 @@
 
 - 短选项按字母匹配（`-fd` 含 `f`）；长选项不参与短选项匹配。
 - 单独的 `--force-with-lease`（含 `--force-with-lease=<ref>`）不算强推；与 `--force`、`-f`、`+refspec` 同时出现时仍按强推判定。强推命中的理由第二行附改用 `--force-with-lease` 的建议。
-- `rebase --continue` / `--abort` / `--skip` 不命中；带 `--exec` 或 `-x` 的 `rebase` 也不命中——这是已知边界，见「看不见什么」。
+- `rebase --continue` / `--abort` / `--skip` 不命中；带 `--exec`、`--exec=<命令>` 或 `-x` 的 `rebase` 命中 `gitGuard.rebase`（默认 `ask`），与恢复选项同现时也命中——它会在每个提交后执行命令，不是恢复操作。
 - `restore --staged` / `-S` 不命中；`restore --source=<非 HEAD>` 不命中。
 - `reset --soft`、`clean -n`、`branch -d`、`checkout <branch>` 不命中。
 - `--no-verify` 与操作同现时两项都计数、审计；同级时操作先入列，理由报操作。
@@ -257,7 +257,6 @@
 | `nx release`、`lerna publish`、`changesets` 等工具链发版 | 命令行看不出最终动作；可把程序名加入 `releaseCheck.publishers` 的仅限其 `publish` 子命令 |
 | CI 或其他机器上的发布（含 Actions 中由 `v*` 标签触发的 `npm publish`） | 不在 DSH 会话内；由工作流的版本一致性门禁与 provenance 负责 |
 | `git push --follow-tags` 的标签部分 | `push` 按推送拦截，不额外判定标签 |
-| `rebase --exec` / `-x` | git-guard 不命中（见 git-guard 一节）；命令本身仍可能被其他守卫判定 |
 | 同一行第二个同类动作 | 提交、PR、标签、发布每类只判定第一个 |
 | 无固定形状的通用密钥 | secret-guard 只识别十八种形状；高熵规则默认关闭 |
 | `scope: marked` 且仓库未标记 | 按配置不介入；`status` 会显示这一状态 |

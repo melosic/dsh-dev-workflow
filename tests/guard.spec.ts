@@ -148,6 +148,31 @@ describe('src/guard/git-guard.ts', () => {
     expect((decision as { reason: string }).reason).toBe(t('security.guard.rebase'))
   })
 
+  it('asks about a rebase that executes a command per commit', () => {
+    // `--exec` runs an arbitrary command after each commit, so it must not be
+    // the spelling that slips past the rebase policy.
+    for (const command of [
+      'git rebase --exec "npm test" main',
+      'git rebase -x "npm test" main',
+      'git rebase --exec="npm test" main',
+      'git rebase --continue --exec "npm test"',
+    ]) {
+      expect(classify(command), command).toMatchObject({
+        reason: 'security.guard.rebase',
+        action: 'ask',
+      })
+    }
+  })
+
+  it('leaves rebase recovery spellings alone', () => {
+    expect(classify('git rebase --continue')).toBeUndefined()
+    expect(classify('git rebase --abort')).toBeUndefined()
+    expect(classify('git rebase --skip')).toBeUndefined()
+    // An interactive rebase is still a rebase: it asks like the plain form.
+    expect(classify('git rebase -i HEAD~3')).toMatchObject({ reason: 'security.guard.rebase' })
+    expect(classify('git rebase main')).toMatchObject({ reason: 'security.guard.rebase' })
+  })
+
   it('names the operation that ran, not one example of it', async () => {
     // One sentence covers several commands that share a policy, and it used to
     // name exactly one of them — `checkout -- .` answered a `stash drop`. The
