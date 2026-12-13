@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The numbers in docs/TOKEN-BUDGET.md, measured rather than remembered.
+// The token numbers in docs/DEVELOPMENT.md, measured rather than remembered.
 //
 // This used to be a probe that lived in `.dev-docs/`, which is gitignored: every
 // reader of the document was told to run a file they do not have. The

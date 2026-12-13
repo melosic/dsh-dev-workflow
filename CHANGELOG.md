@@ -21,6 +21,7 @@
 - 分支保护不再无条件写「禁止直推」，改为要求它与粒度对上；补上「已推送的 `main` 提交不改写」与 `git revert` 回滚。
 - 规范以中文版 `SKILL.zh.md` 为准并重写语气，英文 `SKILL.md` 改为参考译本，发版时集中更新。
 - 默认 README 改为中文，英文版移至 `README.en.md`；默认 `mirrors` 不再包含 SKILL 中英一对。
+- 仓库文档合并瘦身：守卫与触发并入 `docs/SECURITY.md`，架构、工具、双语与 token 并入 `docs/DEVELOPMENT.md`，ADR 并为 `docs/DECISIONS.md`；旧文档路径失效。
 
 ## [0.9.0] - 2026-12-09
 

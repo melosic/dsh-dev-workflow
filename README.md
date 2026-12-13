@@ -115,7 +115,9 @@ DSH 版本只列出实际测试过的版本，不使用范围声明。版本不�
 - [skills/dsh-dev-workflow/SKILL.zh.md](skills/dsh-dev-workflow/SKILL.zh.md) — 规范全文（中文版为准）
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — 全部配置字段与默认值
 - [docs/SECURITY.md](docs/SECURITY.md) — 守卫的判定范围、默认值与已知边界
-- [docs/README.md](docs/README.md) — 仓库文档索引
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — 架构、开发流程与双语政策
+- [docs/DECISIONS.md](docs/DECISIONS.md) — 架构决策记录
+- [docs/PUBLISHING.md](docs/PUBLISHING.md) — 发版清单
 - [CHANGELOG.md](CHANGELOG.md) — 版本历史
 - [CONTRIBUTING.md](CONTRIBUTING.md) — 贡献方式
 

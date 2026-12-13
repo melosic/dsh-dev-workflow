@@ -285,7 +285,7 @@ function versionBumpOf(args: readonly string[]): string | undefined {
  * collected together rather than the first one winning: the checks that follow
  * need to see the tag *and* the dist-tag to judge the release as a whole.
  *
- * What is deliberately *not* recognised is listed in `docs/TRIGGERS.md` under
+ * What is deliberately *not* recognised is listed in `docs/SECURITY.md` under
  * "what we cannot see": `nx release`, `lerna publish` and `changesets` drive the
  * same registry writes through their own tooling, and guessing at their output
  * would be worse than saying plainly that they are not covered.
